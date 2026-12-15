@@ -11,3 +11,4 @@ frontend/dist/
 data/obs_files/
 eval\ocr\imageseval/ocr/images/
 eval/results/
+_cleanup_trash/
