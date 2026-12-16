@@ -137,7 +137,7 @@ def session_detail(session_id: str, store: StoreDep):
 
 @router.get('/traces/{trace_id}')
 def trace_detail(trace_id: str, store: StoreDep, eval_store: Annotated[EvalStore, Depends(get_eval_store)], source: Annotated[str | None, Query(pattern='^eval$')] = None):
-    """One trace. source=eval reads it from the evaluation database, where the traces of evaluation runs are kept."""
+    """One trace. source=eval reads it from the eval_ collections (eval_obs_traces, ...), where the traces of evaluation runs are kept."""
     found = obs_queries.trace_detail(eval_store if source == 'eval' else store, trace_id)
     if found is None:
         raise HTTPException(status_code=404, detail='not found')

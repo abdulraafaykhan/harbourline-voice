@@ -24,3 +24,4 @@ openpyxl
 rapidocr-onnxruntime
 onnxruntime
 typesafe-sdk==0.7.6
+pipecat-ai[deepgram,silero,websocket]

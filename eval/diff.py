@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     from eval import live
     cfg = load_eval_config()
     try:
-        live.use_eval_db(cfg.db_name)
+        live.use_eval_db()
         a_results, a_metrics = load_run(options.run_a, cfg.metrics.hit_k)
         b_results, b_metrics = load_run(options.run_b, cfg.metrics.hit_k)
     finally:

@@ -1,5 +1,5 @@
 [project]
-name = "bank-agent"
+name = "harbourline-voice"
 version = "0.1.0"
 description = "Harbourline Bank demo assistant"
 readme = "README.md"
@@ -20,6 +20,7 @@ dependencies = [
     "pandas",
     "pdfplumber",
     "pillow",
+    "pipecat-ai[deepgram,silero,websocket]",
     "pydantic",
     "pydantic-settings",
     "pymongo",

@@ -5,7 +5,7 @@ Scores the OCR gold set (eval/ocr/truth.json and images/, made by scripts/eval_m
   --cascade   the full pipeline (OCR, vision model, re-read) on a balanced N images (default ocr.default_limit), then OCR alone on the same
               images, so the two are compared like for like. It reads the remaining vision quota first and stops cleanly when it runs low:
               the rest are stored as skipped_quota.
-Results go to eval_ocr_results in the eval database (config/eval.yaml db_name).
+Results go to eval_ocr_results in the shared database (stored as eval_ocr_results).
 """
 import argparse
 import json
@@ -15,8 +15,8 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from eval import ocr_eval
-from eval.config import ROOT, EvalConfig, load_eval_config
-from eval.runner import EvalError, assert_eval_db, demo_db_name
+from eval.config import EVAL_PREFIX, ROOT, EvalConfig, load_eval_config
+from eval.runner import EvalError, assert_eval_prefix
 
 
 def load_truth(path: Path) -> dict:
@@ -159,7 +159,7 @@ def execute(options, cfg: EvalConfig, truth: dict, names: list[str]) -> int:
     from app.llm import QuotaGuard
     from eval import live
     try:
-        live.use_eval_db(cfg.db_name)
+        live.use_eval_db()
         for name in ("quota_usage", "extractions"):
             for keys, index_options in normal_indexes()[name]:
                 collection(name).create_index(keys, **index_options)
@@ -190,7 +190,7 @@ def main(argv: list[str] | None = None, cfg: EvalConfig | None = None) -> int:
     options = build_parser().parse_args(argv)
     cfg = cfg or load_eval_config()
     try:
-        assert_eval_db(cfg.db_name, demo_db_name())
+        assert_eval_prefix(EVAL_PREFIX)
         truth = load_truth(ROOT / cfg.ocr.truth_file)
         names = select_images(truth, cascade=options.cascade, limit=options.limit, default_limit=cfg.ocr.default_limit)
         if not names:

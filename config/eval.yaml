@@ -1,9 +1,9 @@
 # Settings for the evaluation layer (eval/). Nothing here changes how the bank assistant behaves.
-db_name: harbourline_eval      # the runner refuses any name that does not end with _eval, so it can never touch the demo database
-# The bank's documents are read from this database, read-only, so the eval database needs no search index (Atlas M0 allows very few for the
-# whole cluster). Default: the demo database. The eval run never writes to it and never creates, changes or drops a search index anywhere.
-knowledge_db: harbourline
-knowledge_collections: [chunks, sections, documents, rate_rows, rate_tables]   # read from knowledge_db; the facts document is a row of documents
+# There is no separate eval database: a run uses the app's database (config/settings.yaml database.name) and writes only to collections whose
+# names start with eval_ (eval_runs, eval_users, eval_obs_traces, ...). The prefix is fixed in code (eval/config.py EVAL_PREFIX), not set here.
+# The bank's documents are read from the app's own collections, read-only, so the eval_ collections need no search index (Atlas M0 allows very
+# few for the whole cluster). The eval run never writes to them and never creates, changes or drops a search index anywhere.
+knowledge_collections: [chunks, sections, documents, rate_rows, rate_tables]   # read from the app's own collections; the facts document is a row of documents
 repeats: 3                     # how many times a case marked critical runs; the others run once
 concurrency: 1                 # cases in parallel; cases for the same customer never overlap. Keep 1 on free tiers (rate limits)
 budget_usd: 0.50               # per run, 0 = no limit. Counts the bot's calls at list price plus the judge's real spend; at the limit no new

@@ -1,5 +1,5 @@
 """Live smoke of the obs API against Atlas. Run scripts/seed_traces.py first, then:
-BANK_AGENT_LIVE_OBS=1 with ADMIN_TOKEN set (in .env or the shell): pytest tests/test_obs_api_live.py -q
+HARBOURLINE_VOICE_LIVE_OBS=1 with ADMIN_TOKEN set (in .env or the shell): pytest tests/test_obs_api_live.py -q
 """
 
 import os
@@ -15,7 +15,7 @@ from app.db import close_db
 from app.ingest.store import Store
 from tests.test_obs_api import PAGES
 
-pytestmark = [pytest.mark.live, pytest.mark.skipif(os.environ.get('BANK_AGENT_LIVE_OBS') != '1', reason='Run explicitly with BANK_AGENT_LIVE_OBS=1')]
+pytestmark = [pytest.mark.live, pytest.mark.skipif(os.environ.get('HARBOURLINE_VOICE_LIVE_OBS') != '1', reason='Run explicitly with HARBOURLINE_VOICE_LIVE_OBS=1')]
 
 
 @pytest.fixture

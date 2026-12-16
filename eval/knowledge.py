@@ -1,19 +1,16 @@
-"""The bank's documents come from the knowledge database, read-only; everything else lives in the eval database.
+"""The bank's documents come from the app's own collections, read-only; everything else lives in the eval_ collections.
 
-Atlas M0 allows very few search indexes for the whole cluster, so the eval database cannot have its own vector index. The chat store below
-reads the bank's rows of the knowledge collections (config/eval.yaml knowledge_collections) from knowledge_db and sends every write, and
-every read of a customer's own upload, to the eval database. Nothing here creates, changes or drops a search index.
+Atlas M0 allows very few search indexes for the whole cluster, so the eval_ collections cannot have their own vector index. The chat store
+below reads the bank's rows of the knowledge collections (config/eval.yaml knowledge_collections) from the app's collections (same database,
+no prefix) and sends every write, and every read of a customer's own upload, to the eval_ collections. Nothing here creates, changes or drops
+a search index.
 """
 from app.ingest.store import Store
 from app.log import log
-from eval.config import EvalConfig
-from eval.runner import EvalError, demo_db_name
+from eval.config import EVAL_PREFIX, EvalConfig
+from eval.runner import EvalError, app_db_name
 
 SEARCH_INDEX_METHODS = ("create_search_index", "create_search_indexes", "update_search_index", "drop_search_index")
-
-
-def knowledge_db_name(cfg: EvalConfig) -> str:
-    return cfg.knowledge_db or demo_db_name()
 
 
 def forbid_search_index_changes(collection_class=None) -> None:
@@ -50,7 +47,7 @@ class ReadOnly:
 
 
 def scope(query: dict) -> str | None:
-    """Whose rows a filter asks for: 'bank' (the knowledge database), 'mine' (a customer's upload, eval database) or None (unknown, so both)."""
+    """Whose rows a filter asks for: 'bank' (the app's own collections), 'mine' (a customer's upload, eval_ collections) or None (unknown, so both)."""
     owner = query.get("owner_key")
     if query.get("namespace") == "bank" or owner == "bank":
         return "bank"
@@ -76,7 +73,7 @@ class KnowledgeStore(Store):
     def bank_ready(self) -> bool:
         return self._read("chunks").count_documents({"namespace": "bank"}, limit=1) > 0
 
-    # ---- reads: the bank's rows from the knowledge database, a customer's own from the eval database
+    # ---- reads: the bank's rows from the app's own collections, a customer's own from the eval_ collections
 
     def one(self, name, query, **kwargs):
         if name not in self.names:
@@ -121,7 +118,7 @@ class KnowledgeStore(Store):
         rows = []
         if where != "bank":
             if vector:
-                # The eval database has no vector index; a customer's upload is found by keywords (and by section for small files).
+                # The eval_ collections have no vector index; a customer's upload is found by keywords (and by section for small files).
                 log.step("RAG", "vector search skipped on the eval database; keyword search only", collection=name)
             else:
                 rows += super().aggregate(name, pipeline)
@@ -130,7 +127,7 @@ class KnowledgeStore(Store):
                 rows += list(self._read(name).aggregate(pipeline))
         return rows
 
-    # ---- writes: always the eval database, and never a row of the bank's
+    # ---- writes: always the eval_ collections, and never a row of the bank's
 
     @staticmethod
     def _refuse_bank(*parts: dict) -> None:
@@ -155,5 +152,6 @@ class KnowledgeStore(Store):
 
 def describe(cfg: EvalConfig) -> str:
     """Printed by --dry-run and at the start of a run: where each kind of data is read from and written to."""
-    return (f"Knowledge ({', '.join(cfg.knowledge_collections)}): read-only from database '{knowledge_db_name(cfg)}', shared with the demo; "
-            f"nothing to rebuild. Everything else, and every write, goes to '{cfg.db_name}'. No search index is created, changed or dropped.")
+    return (f"Knowledge ({', '.join(cfg.knowledge_collections)}): read-only from the app's own collections in database '{app_db_name()}'; "
+            f"nothing to rebuild. Everything else, and every write, goes to the '{EVAL_PREFIX}*' collections of the same database. "
+            "No search index is created, changed or dropped.")

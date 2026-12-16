@@ -1,7 +1,7 @@
-"""The real pipeline: the app's own HTTP routes (session, upload, chat) called in-process on the eval database.
+"""The real pipeline: the app's own HTTP routes (session, upload, chat) called in-process on the eval_ collections.
 
 Same code path as the browser: cookies, tab ownership, login by mobile + account + OTP, upload processing, request logging.
-Only the database name differs. Imports of the app are lazy because they load the model libraries.
+Only the collection names differ (eval_ prefix). Imports of the app are lazy because they load the model libraries.
 """
 import json
 import mimetypes
@@ -13,8 +13,8 @@ import yaml
 
 from eval import evidence
 from eval.checks import Observed, Person, TurnRecord
-from eval.config import ROOT, EvalConfig
-from eval.runner import EvalError, assert_eval_db, demo_db_name
+from eval.config import EVAL_PREFIX, ROOT, EvalConfig
+from eval.runner import EvalError, assert_eval_prefix
 
 FILES = ROOT / "eval/files"
 # Collections whose rows belong to a chat, wiped at the start of a run. Bank documents live in the same collections and are kept.
@@ -24,23 +24,27 @@ USER_ROWS = {"$or": [{"namespace": "user"}, {"owner_key": {"$exists": True, "$ne
 TRACE_KEYS = ["trace_id", "outcome", "intent", "route", "reason_codes", "models_used", "tokens_in", "tokens_out", "shadow_cost_usd", "duration_ms", "status", "number_check", "citations"]
 
 
-def use_eval_db(name: str) -> None:
-    """Point every app database call of this process at the eval database. Done before anything else touches it."""
+def use_eval_db() -> None:
+    """Point every app collection call of this process at the eval_ collections of the app's database. Done before anything else touches it."""
     from app.config import get_settings
-    from app.db import get_db
+    from app.db import collection
     from eval.knowledge import forbid_search_index_changes
-    assert_eval_db(name, demo_db_name())
-    # Atlas M0 has almost no search-index room: the run must never touch one, in any database.
+    assert_eval_prefix(EVAL_PREFIX)
+    # Atlas M0 has almost no search-index room: the run must never touch one, in any collection.
     forbid_search_index_changes()
-    get_settings().database.name = name
-    # Checked again after the switch: a wrong name here would mean the guard above was bypassed.
-    assert_eval_db(get_db().name, demo_db_name())
+    get_settings().database.collection_prefix = EVAL_PREFIX
+    # Checked again after the switch: a plain collection name here would mean the guard above was bypassed.
+    if not collection("users").name.startswith(EVAL_PREFIX):
+        raise EvalError("refusing to run: the app's collections are not redirected to the eval_ collections")
 
 
 def reset_eval_db() -> None:
     """Clear chat state, reseed the customers from seed/*.json and make sure the ordinary indexes exist (never a search index)."""
     from app.db import collection, normal_indexes, obs_indexes
     from scripts.seed_db import seed
+    # The deletes below must only ever reach eval_ collections of the shared database.
+    if not all(collection(name).name.startswith(EVAL_PREFIX) for name in RESET_ALL + RESET_USER_CONTENT):
+        raise EvalError("refusing to reset: use_eval_db() has not redirected the collections")
     for name in RESET_ALL:
         collection(name).delete_many({})
     for name in RESET_USER_CONTENT:
@@ -55,10 +59,10 @@ def reset_eval_db() -> None:
 
 
 def knowledge_store(cfg: EvalConfig):
-    """The chat's store: bank documents read-only from cfg.knowledge_db, everything else on the eval database (eval/knowledge.py)."""
-    from app.db import get_client
-    from eval.knowledge import KnowledgeStore, knowledge_db_name
-    return KnowledgeStore(get_client()[knowledge_db_name(cfg)], cfg.knowledge_collections)
+    """The chat's store: bank documents read-only from the app's own collections, everything else in the eval_ collections (eval/knowledge.py)."""
+    from app.db import get_db
+    from eval.knowledge import KnowledgeStore
+    return KnowledgeStore(get_db(), cfg.knowledge_collections)
 
 
 def load_people() -> list[Person]:

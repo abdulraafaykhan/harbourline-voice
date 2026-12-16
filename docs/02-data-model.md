@@ -1,4 +1,4 @@
-# 02 Data model (MongoDB Atlas M0, database `harbourline`)
+# 02 Data model (MongoDB Atlas M0, database `harbourline_voice`)
 
 ## Conventions
 - Money: integer paise (`amount_paise`). Code formats ₹ (Indian digit grouping, e.g. ₹1,25,000.50).

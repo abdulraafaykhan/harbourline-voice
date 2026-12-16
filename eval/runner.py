@@ -1,7 +1,7 @@
 """Runs chat cases through a pipeline, applies the deterministic checks and the Jev judgments, and stores the results.
 
 The pipeline is a plain object with run_attempt(case, attempt, run_id) -> Observed, so tests can use a fake one.
-The real one (eval/live.py) drives the app's own HTTP routes in-process. Nothing here touches the demo database.
+The real one (eval/live.py) drives the app's own HTTP routes in-process. Nothing here touches the app's own collections.
 """
 import hashlib
 import threading
@@ -17,7 +17,7 @@ import yaml
 
 from eval import judging, metrics
 from eval.checks import Observed, any_of, by_code, key_facts, run_checks
-from eval.config import ROOT, EvalConfig
+from eval.config import EVAL_PREFIX, ROOT, EvalConfig
 from eval.judge import JevJudge
 from eval.spend import Spend
 
@@ -29,14 +29,14 @@ class EvalError(Exception):
     """A reason the run must not start; the message is shown to the user as is."""
 
 
-def demo_db_name() -> str:
+def app_db_name() -> str:
     return yaml.safe_load((ROOT / "config/settings.yaml").read_text(encoding="utf-8"))["database"]["name"]
 
 
-def assert_eval_db(name: str, demo_name: str) -> None:
-    # The suffix rule is the whole safety net: eval resets and reseeds its database on every run.
-    if not name.endswith("_eval") or name == demo_name:
-        raise EvalError(f"refusing to run: database '{name}' must end with _eval and must not be the demo database '{demo_name}'")
+def assert_eval_prefix(prefix: str) -> None:
+    # The prefix is the whole safety net: eval resets and reseeds its collections on every run, in the app's own database.
+    if prefix != EVAL_PREFIX:
+        raise EvalError(f"refusing to run: collection prefix '{prefix}' must be '{EVAL_PREFIX}'")
 
 
 # ---------------------------------------------------------------- selecting and estimating

@@ -69,4 +69,4 @@ app.router.routes.insert(0, APIRoute('/fixture/partial/{attachment_id}', partial
 
 if __name__ == '__main__':
     import uvicorn
-    uvicorn.run(app, host='127.0.0.1', port=8001, access_log=False)
+    uvicorn.run(app, host='127.0.0.1', port=8101, access_log=False)

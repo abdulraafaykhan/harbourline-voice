@@ -1,4 +1,4 @@
-# CLAUDE.md — Harbourline Bank assistant (bank_agent)
+# CLAUDE.md — Harbourline Bank assistant (harbourline-voice)
 
 Read this file first, every session. Then read only the docs the current task names.
 
@@ -10,7 +10,7 @@ A demo banking chatbot for a fictional bank, **Harbourline Bank** (Mumbai, INR).
 - A CrewAI agent chooses tools. Plain code owns authentication, flow state, validation, confirmation and submission. **The LLM proposes, code disposes.**
 - An Observability page (same app, `/observability`) shows chats, sessions, tool runs, retrieval, ingestion, OCR/VLM, model fallback, latency, tokens and cost.
 
-Location: `C:\Projects\bank_agent` (Windows, PowerShell). Git branch `bank-agent` (a worktree of the same repo as doctrag; never touch `C:\Projects\doctrag`).
+Location: `C:\Projects\harbourline-voice` (Windows, PowerShell). Git branch `main`. This is a standalone project with its own repo and its own MongoDB database (`harbourline_voice`); never touch any other project folder or database.
 Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Database MongoDB Atlas free cluster (M0).
 
 ## Docs (read the ones your task lists)
@@ -36,7 +36,7 @@ Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Dat
 6. Mask mobile numbers, account numbers and card numbers in logs, traces and prompts. The OTP is a demo code checked by code and never logged as a hash input; 6-digit numbers are not masked. OTP verification bypasses the model. Observability traces follow exactly the same masking as terminal logs.
 7. Never store full card numbers, CVV, PINs or real OTPs. Authentication stores an OTP hash only; the demo code may remain verbatim in the UI transcript, but is excluded from model history.
 8. Answers that quote numbers must pass the number check (every number in the reply exists in the sources or tool output).
-9. Do not read or edit `.env`, anything under `.venv`, or anything outside `C:\Projects\bank_agent`.
+9. Do not read or edit `.env`, anything under `.venv`, or anything outside `C:\Projects\harbourline-voice`.
 
 ## Observability rules
 10. `app/log.py` is the ONLY instrumentation point. One call (`log.span`, `@traced`, `log.step`) produces the terminal line, the stored span and the stored log event. Never add a second logging or tracing system. Before changing logging, read `app/log.py` and reuse it.

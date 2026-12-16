@@ -34,8 +34,14 @@ def get_db():
     return get_client()[get_settings().database.name]
 
 
+def physical_name(name: str, prefix: str | None = None) -> str:
+    """The stored collection name: the logical name with the process's collection prefix (eval runs only). Already-prefixed names are kept."""
+    prefix = get_settings().database.collection_prefix if prefix is None else prefix
+    return name if not prefix or name.startswith(prefix) else prefix + name
+
+
 def collection(name: str):
-    return get_db()[name]
+    return get_db()[physical_name(name)]
 
 
 def close_db() -> None:

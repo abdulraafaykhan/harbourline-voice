@@ -300,7 +300,7 @@ class Registry:
 
     def visible(self):
         mine = ['search_my_documents', 'list_my_documents', 'delete_my_documents'] if self.uploads() else []
-        public = ['', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
+        public = ['search_bank_knowledge', *mine, 'lookup_rate', 'emi_calculator', 'start_authentication', 'escalate_to_human']
         if not self.verified():
             return public
         active = self.session.get('active_flow')

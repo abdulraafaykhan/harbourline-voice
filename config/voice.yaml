@@ -1,0 +1,74 @@
+# Voice calls (voice/). Limits, models and every spoken line live here, never in code. Secrets (DEEPGRAM_API_KEY) live in .env.
+server:
+  host: 127.0.0.1
+  port: 8001            # the chat page connects to this port (config/ui.json voice_port must match)
+  # The WebSocket refuses any page that is not one of these (the chat page in dev and as served by the app).
+  allowed_origins: ["http://127.0.0.1:5273", "http://localhost:5273", "http://127.0.0.1:8100", "http://localhost:8100"]
+  max_calls: 2          # calls at the same time
+  calls_per_minute: 6   # new calls per client address per minute
+
+call:
+  max_seconds: 600              # shorter than session.idle_minutes (15 minutes) so a call never outlives its session
+  idle_prompt_seconds: 15       # silence before "are you still there?"
+  idle_prompts_before_hangup: 2 # unanswered prompts before the call ends
+  filler_after_seconds: 1.0     # a turn slower than this plays a filler line from the list below
+  digit_wait_seconds: 6         # how long to wait for the next piece of a mobile number, account number or code before asking again
+  # Words a caller may say around the digits ("my account number is ..."); any other word means this is not a number being read out.
+  number_words: [my, the, is, are, its, it, a, and, then, no, account, number, mobile, phone, code, otp, pin]
+  more_words: [more, "show more", next, "go on", continue, "yes", yeah, sure, please]
+
+stt:
+  model: nova-3-general
+  language: en-IN
+  # Deepgram "keyterm" prompting (Nova-3): words the bank's callers say that a general model mishears.
+  keyterms: [Harbourline, cheque book, chequebook, NEFT, IMPS, UPI, RTGS, FD, EMI, debit card, statement]
+  user_speech_timeout: 0.7      # silence after speech before the turn is sent (Silero VAD marks the silence)
+  # Applied to every transcript before Chat sees it, in this order: whole words only (\b), case ignored. "find" is a regex, "replace" may use \1 \2.
+  # Add a line when the panel shows a wording Chat does not understand (an American spelling, a phrase its router has no rule for).
+  corrections:
+    - {find: '\bcheck[- ]?(book)(s?)\b', replace: 'cheque \1\2'}
+    - {find: '\bhow much (?:money|cash) do i have\b', replace: 'my account balance'}
+    - {find: '\bhi there\b', replace: 'hello'}
+    - {find: '\bwhat all can you do\b', replace: 'what can you do'}
+
+vad:
+  stop_secs: 0.2                # Pipecat advises 0.2 here; the wait before sending is user_speech_timeout above
+  confidence: 0.7               # Pipecat defaults. Lower min_volume (for example 0.3) if a quiet microphone is not picked up.
+  min_volume: 0.6
+
+tts:
+  voice: aura-2-helena-en
+
+# The spoken version of a reply. A separate model from the agent chain, so a voice reply never uses the agent's rate limit.
+# Free tier (CONFIRM in the Groq console): 30 requests a minute, 1,000 a day, 8,000 tokens a minute. llama-3.1-8b-instant is retired.
+speak:
+  model: groq/openai/gpt-oss-120b
+  timeout_seconds: 6
+  max_output_tokens: 600        # gpt-oss thinks first; "low" effort keeps that short
+  reasoning_effort: low
+  temperature: 0.2
+  skip_chars: 120               # a reply this short with no digits is only cleaned by code, no model call
+  statement_rows: 5             # transactions read out at a time
+  amounts_as_words: false       # true: code turns "1,25,000 rupees" into words after the number check (if Deepgram reads amounts badly)
+
+lines:
+  greeting: "Hello, this is Harbourline Bank. How can I help you today?"
+  idle_prompt: "Are you still there?"
+  idle_goodbye: "I haven't heard anything, so I'll end the call now. Goodbye."
+  max_goodbye: "We've reached the time limit for this call. Thank you for calling Harbourline Bank. Goodbye."
+  fillers: ["Let me check that...", "One moment...", "Just a second...", "Bear with me a moment..."]
+  digits_short: "I only caught {count} digits. Please say the whole number again."
+  confirm_again: "Before I submit this, please listen to the summary once more."
+  options: "You can say {options}."
+  options_join: " or "
+  more_offer: "I have {count} more. Say more to hear them."
+  more_done: "That's all of them."
+  more_shown: "Reading the next {count} transactions aloud. They are all in the table above."
+  source: "That comes from {title}."
+  handoff_offer: "If you'd like, say talk to a person and I'll connect you with our team."
+  # A turn that changed state while the caller was already speaking again: only this short line is spoken.
+  outcome:
+    verified: "You're verified now."
+    logged_out: "You're logged out."
+    submitted: "Your request is submitted. Your reference is {ref}."
+    cancelled: "That request is cancelled."

@@ -2,7 +2,7 @@
 
 Every route is GET and needs the ADMIN_TOKEN in `X-Admin-Token`; a missing or wrong token answers 401 before anything is read. There is no
 route that starts, changes or deletes a run: runs start from the command line only (python -m eval.run). The data is read from the
-evaluation database (config/eval.yaml db_name, must end with _eval). Response shapes are documented on the functions in app/eval_queries.py.
+eval_ collections of the app's database (eval_runs, eval_case_results, eval_obs_traces, ...). Response shapes are documented on the functions in app/eval_queries.py.
 """
 from typing import Annotated
 

@@ -1,9 +1,9 @@
 # BUILD_PROMPTS.md — paste one phase at a time into your coding agent
 
-Four phases, three test gates. Open the agent in `C:\Projects\bank_agent` (branch `bank-agent`). The files from this pack, `requirements*.txt` and an activated `.venv` must already be in place. Copy `.env.example` to `.env` and fill the keys yourself.
+Four phases, three test gates. Open the agent in `C:\Projects\harbourline-voice` (branch `main`). The files from this pack, `requirements*.txt` and an activated `.venv` must already be in place. Copy `.env.example` to `.env` and fill the keys yourself.
 
 Before Phase 1, you do these by hand (the agent cannot):
-1. Create a free MongoDB Atlas M0 cluster (or reuse the doctrag one with a NEW database name `harbourline`), allow your IP, copy the connection string into `.env`.
+1. Create a free MongoDB Atlas M0 cluster (or reuse an existing one with a NEW database name `harbourline_voice`), allow your IP, copy the connection string into `.env`.
 2. Get a Groq key (console.groq.com) and a Gemini key (AI Studio) into `.env`.
 3. Confirm the model ids in `config/settings.yaml` against both dashboards.
 
@@ -13,7 +13,7 @@ Before Phase 1, you do these by hand (the agent cannot):
 
 ```
 Read CLAUDE.md, docs/01-architecture.md, docs/02-data-model.md and docs/06-frontend-and-logging.md (logging section only).
-We are building a NEW project in this folder. Do not touch C:\Projects\doctrag.
+We are building a NEW project in this folder. Do not touch any other project folder.
 
 Build the foundation:
 1. Project skeleton: app/ package, pyproject.toml kept in sync with requirements.in (uv init --no-workspace if needed, then uv add -r requirements.in; keep requirements.txt as the lock), tests/, scripts/, data/ (git-ignored), seed/.

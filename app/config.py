@@ -51,6 +51,8 @@ class Database(BaseModel):
     index_poll_seconds: float = Field(gt=0)
     index_wait_seconds: float = Field(gt=0)
     vector_index: str = Field(min_length=1)
+    # Empty for the app. The eval run sets "eval_" in its own process so its rows land in eval_* collections of the same database.
+    collection_prefix: str = ""
 
 
 class Logging(BaseModel):

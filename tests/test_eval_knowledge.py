@@ -85,7 +85,7 @@ def world(monkeypatch):
     knowledge_data = {"chunks": [BANK_CHUNK], "documents": [BANK_DOC], "sections": [], "users": [{"user_id": "knowledge-must-not-be-read"}]}
     eval_data = {"chunks": [MY_CHUNK], "documents": [MY_DOC], "users": [{"user_id": "usr_001"}]}
     knowledge_db, eval_db = FakeDatabase("knowledge", log, knowledge_data), FakeDatabase("eval", log, eval_data)
-    # The app's Store reaches the eval database through app.db.collection; point it at the fake.
+    # The app's Store reaches the eval_ collections through app.db.collection; point it at the fake.
     monkeypatch.setattr(store_module, "collection", lambda name: eval_db[name])
     return KnowledgeStore(knowledge_db, CFG.knowledge_collections), log, knowledge_data, eval_data
 
@@ -94,11 +94,10 @@ def touched(log, database):
     return {(name, method) for db, name, method in log if db == database}
 
 
-def test_the_default_config_reads_knowledge_from_the_demo_database_and_never_from_the_eval_one():
-    assert knowledge.knowledge_db_name(CFG) == runner.demo_db_name() == "harbourline"
-    assert CFG.db_name.endswith("_eval") and CFG.knowledge_db != CFG.db_name
+def test_the_default_config_reads_knowledge_from_the_apps_own_collections_in_the_one_database():
+    assert runner.app_db_name() == "harbourline_voice"
+    assert not hasattr(CFG, "db_name") and not hasattr(CFG, "knowledge_db")
     assert set(CFG.knowledge_collections) == {"chunks", "sections", "documents", "rate_rows", "rate_tables"}
-    assert knowledge.knowledge_db_name(CFG.model_copy(update={"knowledge_db": None})) == "harbourline"
 
 
 def test_the_banks_rows_come_from_the_knowledge_database_and_a_customers_own_upload_from_the_eval_one(world):
@@ -192,13 +191,14 @@ def test_use_eval_db_installs_the_search_index_guard(monkeypatch):
     from eval import live
     seen = []
     monkeypatch.setattr(knowledge, "forbid_search_index_changes", lambda *args: seen.append("guard"))
-    monkeypatch.setattr("app.db.get_db", lambda: type("Db", (), {"name": "harbourline_eval"})())
+    monkeypatch.setattr("app.db.collection", lambda name: type("Coll", (), {"name": "eval_" + name})())
     from app.config import get_settings
-    previous = get_settings().database.name
+    previous = get_settings().database.collection_prefix
     try:
-        live.use_eval_db("harbourline_eval")
+        live.use_eval_db()
+        assert get_settings().database.collection_prefix == "eval_"
     finally:
-        get_settings().database.name = previous
+        get_settings().database.collection_prefix = previous
     assert seen == ["guard"]
 
 
@@ -213,7 +213,7 @@ def test_the_dry_run_says_where_knowledge_is_read_and_rebuild_bank_only_prints_a
     monkeypatch.setattr(eval_run, "execute", lambda *args: pytest.fail("a dry run must not execute"))
     assert eval_run.main(["--smoke", "--dry-run", "--limit", "1", "--rebuild-bank"]) == 0
     out = capsys.readouterr().out
-    assert "read-only from database 'harbourline'" in out and "'harbourline_eval'" in out and "No search index is created" in out
+    assert "in database 'harbourline_voice'" in out and "'eval_*' collections" in out and "No search index is created" in out
     assert "--rebuild-bank is no longer needed" in out
     from eval import live
     assert not hasattr(live, "rebuild_bank_documents") and not hasattr(live, "bank_documents_ready")

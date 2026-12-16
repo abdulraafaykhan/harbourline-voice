@@ -23,7 +23,7 @@
   },
   {
     "account_id": "acc_003",
-    "account_number": "000000000003",
+    "account_number": "123456789123",
     "user_id": "usr_003",
     "type": "savings",
     "balance_paise": 5440000,
@@ -45,7 +45,7 @@
   },
   {
     "account_id": "acc_005",
-    "account_number": "000000000005",
+    "account_number": "234567891234",
     "user_id": "usr_005",
     "type": "savings",
     "balance_paise": 5120000,

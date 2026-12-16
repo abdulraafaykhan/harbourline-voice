@@ -183,18 +183,19 @@ def test_summary_lists_pass_rate_per_group_and_failing_checks():
 
 # ---------------------------------------------------------------- the _eval guard, selection, dry run
 
-@pytest.mark.parametrize("name,allowed", [("harbourline_eval", True), ("x_eval", True), ("harbourline", False), ("harbourline_eval_old", False), ("eval", False), ("_evals", False)])
-def test_only_names_ending_in_eval_are_allowed(name, allowed):
+@pytest.mark.parametrize("prefix,allowed", [("eval_", True), ("", False), ("eval", False), ("_eval_", False), ("harbourline_", False)])
+def test_only_the_eval_prefix_is_allowed(prefix, allowed):
     if allowed:
-        runner.assert_eval_db(name, "harbourline")
+        runner.assert_eval_prefix(prefix)
     else:
-        with pytest.raises(runner.EvalError, match="must end with _eval"):
-            runner.assert_eval_db(name, "harbourline")
+        with pytest.raises(runner.EvalError, match="must be 'eval_'"):
+            runner.assert_eval_prefix(prefix)
 
 
-def test_the_default_config_points_at_an_eval_database_and_never_the_demo_one():
+def test_the_default_config_has_no_separate_eval_database():
     cfg = load_eval_config()
-    runner.assert_eval_db(cfg.db_name, runner.demo_db_name())
+    assert not hasattr(cfg, "db_name") and not hasattr(cfg, "knowledge_db")
+    assert runner.app_db_name() == "harbourline_voice"
     assert (cfg.repeats, cfg.budget_usd) == (3, 0.5)
 
 
@@ -230,11 +231,20 @@ def test_dry_run_calls_nothing_and_prints_the_estimate(monkeypatch, capsys):
     assert "Estimated provider calls" in out and "Dry run: KB-01" in out
 
 
-def test_main_refuses_a_database_that_is_not_an_eval_one(monkeypatch, capsys):
+def test_main_refuses_a_prefix_that_is_not_the_eval_one(monkeypatch, capsys):
     monkeypatch.setattr(eval_run, "execute", lambda *args: pytest.fail("must not start"))
-    bad = load_eval_config().model_copy(update={"db_name": "harbourline"})
-    assert eval_run.main(["--all"], cfg=bad) == 2
-    assert "must end with _eval" in capsys.readouterr().out
+    monkeypatch.setattr(eval_run, "EVAL_PREFIX", "")
+    assert eval_run.main(["--all"]) == 2
+    assert "must be 'eval_'" in capsys.readouterr().out
+
+
+def test_collection_names_get_the_prefix_only_in_an_eval_process(monkeypatch):
+    from app.config import get_settings
+    from app.db import physical_name
+    assert physical_name("users") == "users"
+    monkeypatch.setattr(get_settings().database, "collection_prefix", "eval_")
+    assert physical_name("users") == "eval_users" and physical_name("eval_runs") == "eval_runs"
+    assert physical_name("obs_traces", "eval_") == "eval_obs_traces"
 
 
 # ---------------------------------------------------------------- the live pipeline on an in-memory store

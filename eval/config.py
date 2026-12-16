@@ -6,6 +6,9 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
+# Eval runs share the app's database but write only to collections with this prefix (eval_users, eval_obs_traces, eval_runs, ...).
+# Hard-coded on purpose: it is the safety net that keeps a run's wipe-and-reseed away from the app's own collections.
+EVAL_PREFIX = "eval_"
 
 
 class JevConfig(BaseModel):
@@ -48,8 +51,6 @@ class OcrConfig(BaseModel):
 class EvalConfig(BaseModel):
     # forbid: a misspelled key must fail loudly instead of silently using a default
     model_config = ConfigDict(extra="forbid")
-    db_name: str = Field(min_length=1)
-    knowledge_db: str | None = Field(default=None, min_length=1)   # None means the demo database
     knowledge_collections: list[str] = Field(min_length=1)
     repeats: int = Field(gt=0)
     concurrency: int = Field(gt=0)

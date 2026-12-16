@@ -1,7 +1,7 @@
 # 06 Frontend and terminal logging
 
 ## Frontend stack
-React 19 + Vite (`react@19.3.1`, `react-dom@19.3.1`, `vite@8.3.5`, `@vitejs/plugin-react@6.1.2`) and `react-markdown@10.1.0` + `remark-gfm@4.0.1` for tables in replies. Node 20+ (22 is installed in the dev environment). Plain CSS file, no UI framework, no CSS-in-JS. Commit the lockfile. Dev: `npm run dev` on 5173 with a proxy to the API on 8000. Production: `npm run build`, FastAPI serves `frontend/dist` at `/`.
+React 19 + Vite (`react@19.3.1`, `react-dom@19.3.1`, `vite@8.3.5`, `@vitejs/plugin-react@6.1.2`) and `react-markdown@10.1.0` + `remark-gfm@4.0.1` for tables in replies. Node 20+ (22 is installed in the dev environment). Plain CSS file, no UI framework, no CSS-in-JS. Commit the lockfile. Dev: `npm run dev` on 5273 with a proxy to the API on 8100. Production: `npm run build`, FastAPI serves `frontend/dist` at `/`.
 
 ## Visual rules
 - Very simple, clean, minimal. One centered column (max width ~760px), white/near-white background, one accent colour, system font. Light and dark via `prefers-color-scheme`.

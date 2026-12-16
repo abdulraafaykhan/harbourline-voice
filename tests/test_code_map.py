@@ -97,5 +97,5 @@ def test_editor_link_template_is_off_by_default_and_reaches_the_viewer(built, mo
     assert gen.viewer_data(cm, diagrams, renderer)['editor'] == ''
     monkeypatch.setattr(gen, 'EDITOR_URL_TEMPLATE', 'vscode://file/{abs_path}:{line}')
     data = gen.viewer_data(cm, diagrams, renderer)
-    assert data['editor'] == 'vscode://file/{abs_path}:{line}' and data['root'].endswith('bank_agent_crewai')
+    assert data['editor'] == 'vscode://file/{abs_path}:{line}' and data['root'] == gen.ROOT.as_posix()
     assert "DATA.editor.replace('{abs_path}'" in gen.HTML

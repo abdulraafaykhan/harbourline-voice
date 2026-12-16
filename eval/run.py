@@ -8,8 +8,8 @@ import argparse
 from datetime import datetime, timezone
 
 from eval import calibration, metrics, runner
-from eval.config import ROOT, EvalConfig, load_eval_config, load_jev_key
-from eval.knowledge import describe, knowledge_db_name
+from eval.config import EVAL_PREFIX, ROOT, EvalConfig, load_eval_config, load_jev_key
+from eval.knowledge import describe
 from scripts.eval_validate_cases import validate
 
 
@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--limit", type=int, help="run only the first N selected cases")
     parser.add_argument("--dry-run", action="store_true", help="validate, select and estimate; call nothing")
     parser.add_argument("--no-judge", action="store_true", help="code checks only; no Jev calls")
-    # Kept so an old command line still works; the bank's documents are shared with the demo database now (config/eval.yaml knowledge_db).
+    # Kept so an old command line still works; the bank's documents are read from the app's own collections now (config/eval.yaml knowledge_collections).
     parser.add_argument("--rebuild-bank", action="store_true", help="no longer needed: prints where the knowledge is read from and does nothing")
     return parser
 
@@ -37,7 +37,7 @@ def run_document(run_id: str, options, cfg: EvalConfig, cases: list[dict]) -> di
               "fallback_chain": snapshot["fallback_chain"], "retrieval": settings.retrieval, "verify": settings.verify,
               "knowledge_path": settings.router["knowledge_path"], "prompt_hashes": snapshot["prompt_hashes"],
               "judge": {"model": cfg.jev.model, "version": cfg.jev.judge_version, "low_confidence": cfg.jev.low_confidence}}
-    return {"run_id": run_id, "started_at": datetime.now(timezone.utc), "ended_at": None, "status": "running", "db_name": cfg.db_name,
+    return {"run_id": run_id, "started_at": datetime.now(timezone.utc), "ended_at": None, "status": "running", "db_name": settings.database.name,
             "selection": {"smoke": options.smoke, "all": options.everything, "group": options.group, "case": options.case, "limit": options.limit, "case_ids": [case["id"] for case in cases]},
             "cases_file_hash": runner.cases_file_hash(), "eval_config": cfg.model_dump(), "config": obs.sanitize(config)}
 
@@ -66,14 +66,14 @@ def execute(options, cfg: EvalConfig, data: dict, cases: list[dict]) -> int:
     from eval import live
     from eval.spend import Spend
     try:
-        live.use_eval_db(cfg.db_name)
+        live.use_eval_db()
         observability = get_settings().observability
         # The checks read the stored traces, including message text, so content storage and capture are on for the eval process.
         observability.enabled = observability.store_content = True
         live.reset_eval_db()
         pipeline = live.LivePipeline(cfg, data["seed_aliases"])
         if not pipeline.store.bank_ready():
-            print(f"WARNING: no bank documents in database '{knowledge_db_name(cfg)}', so knowledge questions will be declined. Ingest them there (scripts\\ingest_bank_docs.py).")
+            print(f"WARNING: no bank documents in database '{get_settings().database.name}', so knowledge questions will be declined. Ingest them there (scripts\\ingest_bank_docs.py).")
         run_id = runner.new_run_id()
         obs.eval_run_id = run_id
         results = runner.MongoResults()
@@ -101,7 +101,7 @@ def main(argv: list[str] | None = None, cfg: EvalConfig | None = None) -> int:
     options = build_parser().parse_args(argv)
     cfg = cfg or load_eval_config()
     try:
-        runner.assert_eval_db(cfg.db_name, runner.demo_db_name())
+        runner.assert_eval_prefix(EVAL_PREFIX)
         data, errors, _ = validate()
         if errors:
             print("\n".join(f"ERROR {error}" for error in errors))

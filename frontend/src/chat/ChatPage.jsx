@@ -9,13 +9,15 @@ import { Lightbox } from './Lightbox.jsx';
 import { AssistantMessage, Typing, UserMessage } from './Message.jsx';
 import { SourcePanel } from './SourcePanel.jsx';
 import { useChat } from './useChat.js';
+import { Voice } from '../voice/Voice.jsx';
+import { useVoiceCall } from '../voice/useVoiceCall.js';
 import styles from './ChatPage.module.css';
 
 // The server never says which tool is running; a keyword hint from config gives a plain-language status line.
 const statusFor = message => ui.status_hints.find(hint => new RegExp(hint.match, 'i').test(message || ''))?.text || ui.thinking;
 
 export function ChatPage() {
-  const chat = useChat();
+  const chat = useChat(), voice = useVoiceCall();
   const { session, turns, busy, pending, ended, blocked, loadFailed, preview, setPreview, event, send, attach, start, open, retryFile } = chat;
   const [source, setSource] = useState(null), [dragging, setDragging] = useState(false);
   const bottom = useRef(), depth = useRef(0);
@@ -60,7 +62,8 @@ export function ChatPage() {
         <div ref={bottom} />
       </div>
     </main>
-    <Composer chat={chat} />
+    <Voice call={voice} />
+    <Composer chat={chat} locked={voice.active} />
     <SourcePanel source={source} onClose={() => setSource(null)} />
     <Lightbox card={preview} onClose={() => { event('preview_close'); setPreview(null); }} />
     {dragging && <div className={styles.drop} aria-hidden="true"><Upload size={28} /><span>{ui.drop}</span></div>}

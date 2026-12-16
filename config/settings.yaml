@@ -152,7 +152,7 @@ logging:
   slow_query_ms: 300
 
 database:
-  name: harbourline
+  name: harbourline_voice
   timeout_ms: 15000
   max_pool_size: 10
   index_poll_seconds: 5
@@ -179,6 +179,7 @@ llm:
     groq/openai/gpt-oss-20b: {rpm: 30, tpm: 8000}
     gemini/gemini-flash-lite-latest: {rpm: 15, tpm: 250000}
     groq/qwen/qwen3.8-27b: {rpm: 30, tpm: 6000}
+    groq/openai/gpt-oss-120b: {rpm: 30, tpm: 8000}   # voice replies only (config/voice.yaml speak.model); CONFIRM in the Groq console
 
 # Number check (app/verify.py): every number in a reply must exist in the sources, after these normalisations.
 verify:

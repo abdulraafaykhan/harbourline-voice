@@ -19,8 +19,10 @@ npm --prefix frontend ci
 .\scripts\run_dev.ps1
 ```
 
-Open http://127.0.0.1:5173 for development. The Vite proxy forwards `/api` to
-port 8000; both processes print to the same terminal and stop with Ctrl+C.
+Do not run plain `uv sync`: it removes pipecat and the dev tools. Use the install above, or `uv sync --inexact`.
+
+Open http://127.0.0.1:5273 for development. The Vite proxy forwards `/api` to
+port 8100; both processes print to the same terminal and stop with Ctrl+C.
 If this desktop runtime exposes Node without npm, `run_dev.ps1` also recognizes
 the npm CLI under ignored `data/tools/`; a normal Node installation needs no workaround.
 
@@ -28,10 +30,10 @@ For production-style local serving:
 
 ```powershell
 npm --prefix frontend run build
-.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8100
 ```
 
-Open http://127.0.0.1:8000. Only one tab owns a chat; reload uses the same
+Open http://127.0.0.1:8100. Only one tab owns a chat; reload uses the same
 tab ID, while a second tab receives 409. Cookies must be enabled. Uploads expire
 after the configured retention period; expired cards remain visible after reload.
 The demo login is mobile `9000000001`, account `000000000001`, then any six digits.
@@ -82,7 +84,7 @@ Phase 2 samples and Gate 1:
 .venv\Scripts\python.exe scripts\create_indexes.py
 .venv\Scripts\python.exe scripts\ingest_bank_docs.py --defer-embeddings
 .venv\Scripts\python.exe -m pytest tests/test_gate1.py -q
-$env:BANK_AGENT_LIVE_GATE = '1'
+$env:HARBOURLINE_VOICE_LIVE_GATE = '1'
 .venv\Scripts\python.exe -m pytest tests/test_gate1_live.py -q -s
 ```
 

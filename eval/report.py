@@ -216,7 +216,7 @@ def main(argv: list[str] | None = None, source: Source | None = None, out_dir: P
         if source is None:
             from app.db import close_db
             from eval import live
-            live.use_eval_db(load_eval_config().db_name)
+            live.use_eval_db()
             source, close = MongoSource(), close_db
         run_id = options.run_id or source.latest_run_id()
         run = source.run(run_id) if run_id else None

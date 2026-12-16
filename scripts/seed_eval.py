@@ -3,7 +3,7 @@
 Every row carries seeded: true. The runs are invented but shaped exactly like the ones eval/run.py and eval/ocr_run.py store, and their
 metrics are computed with the real eval/metrics.py, so the page can be tried (and tested) without spending a model call.
 
-    .venv\\Scripts\\python.exe scripts\\seed_eval.py            # write into the evaluation database (config/eval.yaml db_name)
+    .venv\\Scripts\\python.exe scripts\\seed_eval.py            # write into the eval_ collections of the app's database
     .venv\\Scripts\\python.exe scripts\\seed_eval.py --clear    # remove the seeded rows and stop
 scripts/ui_fixture.py loads the same data into its in-memory store.
 """
@@ -194,7 +194,7 @@ class EvalSeeder:
             jev = round(0.4 if cut else sum(entry["cost_usd"] for entry in judged if not entry["cached"]), 6)
             cfg = self.cfg.model_dump()
             self.rows["eval_runs"].append({
-                "run_id": run_id, "started_at": started, "ended_at": started + timedelta(minutes=9), "status": "done", "db_name": cfg["db_name"],
+                "run_id": run_id, "started_at": started, "ended_at": started + timedelta(minutes=9), "status": "done", "db_name": runner.app_db_name(),
                 "selection": {"smoke": scope == "smoke", "all": scope == "all", "group": None, "case": None, "limit": None, "case_ids": [case["id"] for case in cases]},
                 "cases_file_hash": f"fixture{number}", "eval_config": cfg, "totals": runner.totals(results), "metrics": computed,
                 "config": {"git_commit": f"fx{number}c0de", "models": {"agent": "groq/openai/gpt-oss-20b"}, "judge": {"model": cfg["jev"]["model"], "version": "1", "low_confidence": 0.6}},
@@ -271,7 +271,7 @@ def main() -> None:
     from app.db import close_db, collection
     from eval import live
     try:
-        live.use_eval_db(load_eval_config().db_name)
+        live.use_eval_db()
         print({"removed": {name: collection(name).delete_many({"seeded": True}).deleted_count for name in COLLECTIONS}})
         if options.clear:
             return

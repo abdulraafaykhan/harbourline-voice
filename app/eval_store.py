@@ -1,18 +1,15 @@
-"""Read-only access to the evaluation database from the running app.
+"""Read-only access to the evaluation collections from the running app.
 
-The evaluation runner writes its results (and the traces of its runs) to the database named in config/eval.yaml (it must end with _eval).
-The app reads them from there to show the Evaluation page. This class has no write method, so no route can change what a run stored.
+The evaluation runner writes its results (and the traces of its runs) to the eval_ collections of the app's own database
+(eval_runs, eval_case_results, eval_obs_traces, ...). The app reads them from there to show the Evaluation page.
+This class has no write method, so no route can change what a run stored.
 """
-from app.db import get_client
+from app.db import get_db, physical_name
 
 
-def eval_db_name() -> str:
-    from eval.config import load_eval_config
-    name = load_eval_config().db_name
-    # The same rule the runner enforces: a name without the suffix could be the demo database.
-    if not name.endswith('_eval'):
-        raise RuntimeError('eval.db_name must end with _eval')
-    return name
+def eval_prefix() -> str:
+    from eval.config import EVAL_PREFIX
+    return EVAL_PREFIX
 
 
 class EvalStore:
@@ -22,14 +19,18 @@ class EvalStore:
     @property
     def db(self):
         if self._db is None:
-            self._db = get_client()[eval_db_name()]
+            self._db = get_db()
         return self._db
 
+    def _collection(self, name: str):
+        # Always the eval_ collection, whatever prefix this process has: the app itself runs with none.
+        return self.db[physical_name(name, eval_prefix())]
+
     def one(self, name: str, query: dict, **kwargs):
-        return self.db[name].find_one(query, **kwargs)
+        return self._collection(name).find_one(query, **kwargs)
 
     def find(self, name: str, query: dict, *, sort=None, limit: int = 0, projection=None):
-        cursor = self.db[name].find(query, projection)
+        cursor = self._collection(name).find(query, projection)
         if sort:
             cursor = cursor.sort(sort)
         if limit:
