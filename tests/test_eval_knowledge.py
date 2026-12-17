@@ -1,115 +1,75 @@
-"""Eval knowledge routing, offline with fake databases: the bank's rows are read-only from knowledge_db, everything else is on the eval database."""
+"""Eval knowledge routing, offline with fakes: the bank's rows are read-only from the app's own collections, everything else is in the eval storage."""
 import pytest
 
-from app.ingest import store as store_module
-from eval import knowledge, run as eval_run, runner
+from app import qdrant_store
+from app.ingest.store import Store
+from eval import run as eval_run, runner
 from eval.config import load_eval_config
-from eval.knowledge import KnowledgeStore, ReadOnly, forbid_search_index_changes
-from tests.memory_store import matches, project
+from eval.knowledge import KnowledgeStore
+from tests.memory_store import MemoryStore
 
 CFG = load_eval_config()
-BANK_CHUNK = {"chunk_id": "c1", "doc_id": "d1", "namespace": "bank", "owner_key": "bank", "text": "fee schedule"}
+BANK_CHUNK = {"chunk_id": "c1", "doc_id": "d1", "namespace": "bank", "owner_key": "bank", "lifecycle": "active", "text": "fee schedule"}
 BANK_DOC = {"doc_id": "d1", "namespace": "bank", "owner_key": "bank", "title": "Fees"}
-MY_CHUNK = {"chunk_id": "c9", "doc_id": "d9", "namespace": "user", "owner_key": "sid-1", "text": "my upload"}
+MY_CHUNK = {"chunk_id": "c9", "doc_id": "d9", "namespace": "user", "owner_key": "sid-1", "lifecycle": "active", "text": "my upload"}
 MY_DOC = {"doc_id": "d9", "namespace": "user", "owner_key": "sid-1", "title": "slip"}
 
 
-class Cursor(list):
-    def sort(self, keys):
-        for key, direction in reversed(keys):
-            super().sort(key=lambda row: row.get(key), reverse=direction < 0)
-        return self
+class FakeBank:
+    """Stands for the app's own collections as the eval run sees them: five reads, each recorded."""
 
-    def limit(self, count):
-        return Cursor(self[:count])
+    def __init__(self, log, data):
+        self.log, self.inner = log, MemoryStore()
+        self.inner.data.update(data)
+        self.data = self.inner.data
 
+    def _read(self, method, name, *args, **kwargs):
+        self.log.append(("knowledge", name, method))
+        return getattr(self.inner, method)(name, *args, **kwargs)
 
-class FakeCollection:
-    """Records every call as (database, collection, method) so a test can say which database was touched."""
-
-    def __init__(self, database: str, name: str, log: list, rows: list[dict]):
-        self.database, self.name, self.log, self.rows = database, name, log, rows
-
-    def _note(self, method):
-        self.log.append((self.database, self.name, method))
-
-    def find(self, query, projection=None):
-        self._note("find")
-        return Cursor(project(dict(row), projection) for row in self.rows if matches(row, query))
-
-    def find_one(self, query, **kwargs):
-        self._note("find_one")
-        return next((dict(row) for row in self.rows if matches(row, query)), None)
-
-    def count_documents(self, query, **kwargs):
-        self._note("count_documents")
-        return sum(matches(row, query) for row in self.rows)
-
-    def aggregate(self, pipeline):
-        self._note("aggregate")
-        first = pipeline[0]
-        query = first["$vectorSearch"]["filter"] if "$vectorSearch" in first else {k: v for k, v in first["$match"].items() if k != "$text"}
-        return iter([dict(row) for row in self.rows if matches(row, query)])
-
-    def replace_one(self, identity, value, upsert=False):
-        self._note("replace_one")
-        self.rows[:] = [row for row in self.rows if not matches(row, identity)] + [dict(value)]
-
-    def update_one(self, query, update, upsert=False):
-        self._note("update_one")
-
-    def delete_many(self, query):
-        self._note("delete_many")
-        before = len(self.rows)
-        self.rows[:] = [row for row in self.rows if not matches(row, query)]
-        return type("Deleted", (), {"deleted_count": before - len(self.rows)})
-
-    def __getattr__(self, name):
-        # Anything else (inserts, index calls) is recorded so a test sees a write the run should never make.
-        def record(*args, **kwargs):
-            self._note(name)
-        return record
-
-
-class FakeDatabase:
-    def __init__(self, label: str, log: list, data: dict[str, list[dict]]):
-        self.label, self.log, self.data = label, log, data
-
-    def __getitem__(self, name):
-        return FakeCollection(self.label, name, self.log, self.data.setdefault(name, []))
+    def find(self, name, *args, **kwargs): return self._read("find", name, *args, **kwargs)
+    def one(self, name, *args, **kwargs): return self._read("one", name, *args, **kwargs)
+    def count(self, name, *args, **kwargs): return self._read("count", name, *args, **kwargs)
+    def vector_search(self, name, *args, **kwargs): return self._read("vector_search", name, *args, **kwargs)
+    def keyword_search(self, name, *args, **kwargs): return self._read("keyword_search", name, *args, **kwargs)
 
 
 @pytest.fixture
 def world(monkeypatch):
     log: list = []
-    knowledge_data = {"chunks": [BANK_CHUNK], "documents": [BANK_DOC], "sections": [], "users": [{"user_id": "knowledge-must-not-be-read"}]}
-    eval_data = {"chunks": [MY_CHUNK], "documents": [MY_DOC], "users": [{"user_id": "usr_001"}]}
-    knowledge_db, eval_db = FakeDatabase("knowledge", log, knowledge_data), FakeDatabase("eval", log, eval_data)
-    # The app's Store reaches the eval_ collections through app.db.collection; point it at the fake.
-    monkeypatch.setattr(store_module, "collection", lambda name: eval_db[name])
-    return KnowledgeStore(knowledge_db, CFG.knowledge_collections), log, knowledge_data, eval_data
+    eval_side = MemoryStore()
+    eval_side.data.update({"chunks": [dict(MY_CHUNK)], "documents": [dict(MY_DOC)], "users": [{"user_id": "usr_001"}]})
+    bank = FakeBank(log, {"chunks": [dict(BANK_CHUNK)], "documents": [dict(BANK_DOC)], "sections": [], "users": [{"user_id": "knowledge-must-not-be-read"}]})
+    # The eval side is what the app's Store does with the eval storage: route every Store method to an in-memory stand-in and record it.
+    for method in ("one", "find", "count", "put", "put_many", "patch", "delete", "vector_search", "keyword_search"):
+        def make(method):
+            def routed(self, name, *args, **kwargs):
+                log.append(("eval", name, method))
+                return getattr(eval_side, method)(name, *args, **kwargs)
+            return routed
+        monkeypatch.setattr(Store, method, make(method))
+    return KnowledgeStore(bank, CFG.knowledge_collections), log, bank.data, eval_side.data
 
 
-def touched(log, database):
-    return {(name, method) for db, name, method in log if db == database}
+def touched(log, side):
+    return {(name, method) for who, name, method in log if who == side}
 
 
-def test_the_default_config_reads_knowledge_from_the_apps_own_collections_in_the_one_database():
-    assert runner.app_db_name() == "harbourline_voice"
+def test_the_default_config_reads_knowledge_from_the_apps_own_collections():
     assert not hasattr(CFG, "db_name") and not hasattr(CFG, "knowledge_db")
     assert set(CFG.knowledge_collections) == {"chunks", "sections", "documents", "rate_rows", "rate_tables"}
 
 
-def test_the_banks_rows_come_from_the_knowledge_database_and_a_customers_own_upload_from_the_eval_one(world):
+def test_the_banks_rows_come_from_the_app_collections_and_a_customers_own_upload_from_the_eval_storage(world):
     store, log, *_ = world
     assert store.count("chunks", {"namespace": "bank", "owner_key": "bank"}) == 1
     assert store.one("documents", {"namespace": "bank", "doc_type": "facts"}) is None
     assert [row["chunk_id"] for row in store.find("chunks", {"namespace": "user", "owner_key": "sid-1"})] == ["c9"]
-    assert touched(log, "knowledge") == {("chunks", "count_documents"), ("documents", "find_one")}
+    assert touched(log, "knowledge") == {("chunks", "count"), ("documents", "one")}
     assert touched(log, "eval") == {("chunks", "find")}
 
 
-def test_a_lookup_by_id_alone_finds_a_row_in_either_database(world):
+def test_a_lookup_by_id_alone_finds_a_row_in_either_place(world):
     store, *_ = world
     assert store.one("documents", {"doc_id": "d1"})["title"] == "Fees"
     assert store.one("documents", {"doc_id": "d9"})["title"] == "slip"
@@ -118,38 +78,37 @@ def test_a_lookup_by_id_alone_finds_a_row_in_either_database(world):
     assert store.count("chunks", {"doc_id": "d1"}) == 1
 
 
-def test_other_collections_are_only_ever_read_from_the_eval_database(world):
+def test_other_collections_are_only_ever_read_from_the_eval_storage(world):
     store, log, *_ = world
     assert store.one("users", {})["user_id"] == "usr_001"
     assert touched(log, "knowledge") == set()
 
 
-def test_retrieval_pipelines_go_where_the_rows_are_and_a_vector_search_never_hits_the_eval_database(world):
+def test_searches_go_where_the_rows_are(world):
     store, log, *_ = world
-    bank_vector = [{"$vectorSearch": {"index": "chunks_vector", "filter": {"namespace": "bank", "owner_key": "bank"}}}, {"$match": {}}]
-    my_vector = [{"$vectorSearch": {"index": "chunks_vector", "filter": {"namespace": "user", "owner_key": "sid-1"}}}]
-    my_keywords = [{"$match": {"namespace": "user", "owner_key": "sid-1", "$text": {"$search": "upload"}}}]
-    bank_keywords = [{"$match": {"namespace": "bank", "owner_key": "bank", "$text": {"$search": "fee"}}}]
-    assert [row["chunk_id"] for row in store.aggregate("chunks", bank_vector)] == ["c1"]
-    assert [row["chunk_id"] for row in store.aggregate("chunks", bank_keywords)] == ["c1"]
-    assert store.aggregate("chunks", my_vector) == []
-    assert [row["chunk_id"] for row in store.aggregate("chunks", my_keywords)] == ["c9"]
-    assert touched(log, "knowledge") == {("chunks", "aggregate")}
-    assert [call for call in log if call[0] == "eval" and call[2] == "aggregate"] == [("eval", "chunks", "aggregate")]
+    bank, mine = {"namespace": "bank", "owner_key": "bank", "lifecycle": "active"}, {"namespace": "user", "owner_key": "sid-1", "lifecycle": "active"}
+    assert [row["chunk_id"] for row in store.vector_search("chunks", [0.1], bank, 5)] == ["c1"]
+    assert [row["chunk_id"] for row in store.keyword_search("chunks", "fee", bank, 5)] == ["c1"]
+    # A customer's upload is searched in the eval storage, by both vectors.
+    assert [row["chunk_id"] for row in store.vector_search("chunks", [0.1], mine, 5)] == ["c9"]
+    assert [row["chunk_id"] for row in store.keyword_search("chunks", "upload", mine, 5)] == ["c9"]
+    assert touched(log, "knowledge") == {("chunks", "vector_search"), ("chunks", "keyword_search")}
+    assert touched(log, "eval") == {("chunks", "vector_search"), ("chunks", "keyword_search")}
 
 
-def test_writes_go_to_the_eval_database_and_the_knowledge_database_is_never_written(world):
+def test_writes_go_to_the_eval_storage_and_the_banks_collections_are_never_written(world):
     store, log, knowledge_data, eval_data = world
     store.put("documents", {"doc_id": "d10"}, {"doc_id": "d10", "namespace": "user", "owner_key": "sid-2"})
-    store.patch("sessions", {"session_id": "s"}, {"$set": {"a": 1}})
+    store.patch("sessions", {"session_id": "s"}, {"$set": {"a": 1}}, upsert=True)
     assert store.delete("chunks", {"doc_id": "d9", "owner_key": "sid-1"}) == 1
     assert {row["doc_id"] for row in eval_data["documents"]} == {"d9", "d10"}
     assert knowledge_data["documents"] == [BANK_DOC] and knowledge_data["chunks"] == [BANK_CHUNK]
-    assert not [call for call in log if call[0] == "knowledge" and call[2] not in {"find", "find_one", "count_documents", "aggregate"}]
+    assert not [call for call in log if call[0] == "knowledge"]
 
 
 @pytest.mark.parametrize("act", [
     lambda store: store.put("chunks", {"chunk_id": "c1"}, {"chunk_id": "c1", "namespace": "bank", "owner_key": "bank"}),
+    lambda store: store.put_many("chunks", "chunk_id", [{"chunk_id": "c1", "namespace": "bank", "owner_key": "bank"}]),
     lambda store: store.put("documents", {"doc_id": "d1", "owner_key": "bank"}, {"doc_id": "d1"}),
     lambda store: store.patch("documents", {"namespace": "bank"}, {"$set": {"title": "x"}}),
     lambda store: store.delete("chunks", {"namespace": "bank", "owner_key": "bank"}),
@@ -161,48 +120,45 @@ def test_a_write_aimed_at_the_banks_rows_is_refused_before_any_database_call(wor
     assert log == []
 
 
-@pytest.mark.parametrize("method", ["insert_one", "replace_one", "update_one", "delete_many", "create_index", "create_search_index", "drop_search_index"])
-def test_a_knowledge_collection_handle_offers_only_reads(method):
-    handle = ReadOnly(FakeCollection("knowledge", "chunks", [], []))
-    with pytest.raises(runner.EvalError, match="read-only"):
-        getattr(handle, method)
-    assert handle.count_documents({}) == 0
+@pytest.mark.parametrize("method", ["put", "put_many", "patch", "delete", "set_embeddings", "ensure_schema", "rebuild_chunks"])
+def test_the_knowledge_view_offers_only_reads(method):
+    view = qdrant_store.ReadOnly()
+    with pytest.raises(PermissionError, match="read-only"):
+        getattr(view, method)
+    assert callable(view.find) and callable(view.vector_search) and callable(view.keyword_search)
 
 
-def test_search_index_changes_are_blocked_but_listing_them_is_not():
-    class Collection:
-        def list_search_indexes(self):
-            return ["chunks_vector"]
-        def create_search_index(self, model): return "made"
-        def create_search_indexes(self, models): return "made"
-        def update_search_index(self, name, definition): return "changed"
-        def drop_search_index(self, name): return "dropped"
-
-    forbid_search_index_changes(Collection)
-    target = Collection()
-    for call in (lambda: target.create_search_index("m"), lambda: target.create_search_indexes(["m"]),
-                 lambda: target.update_search_index("n", {}), lambda: target.drop_search_index("n")):
-        with pytest.raises(runner.EvalError, match="never creates, changes or drops a search index"):
-            call()
-    assert target.list_search_indexes() == ["chunks_vector"]
-
-
-def test_use_eval_db_installs_the_search_index_guard(monkeypatch):
-    from eval import live
-    seen = []
-    monkeypatch.setattr(knowledge, "forbid_search_index_changes", lambda *args: seen.append("guard"))
-    monkeypatch.setattr("app.db.collection", lambda name: type("Coll", (), {"name": "eval_" + name})())
+def test_use_eval_db_points_the_process_at_the_eval_storage_and_checks_it(monkeypatch, tmp_path):
+    from app import db
     from app.config import get_settings
+    from app.ingest import store as store_module
+    from eval import live
+    from eval.config import EVAL_DB
+    calls = []
+    # Qdrant is not reachable in a unit test; only the SQLite side and the prefix are real here.
+    monkeypatch.setattr(store_module.qdrant_store, "ensure_schema", lambda *args: calls.append("collections"))
+    monkeypatch.setattr(store_module, "setup_storage", lambda: calls.append("setup"))
     previous = get_settings().database.collection_prefix
     try:
         live.use_eval_db()
-        assert get_settings().database.collection_prefix == "eval_"
+        assert get_settings().database.collection_prefix == "eval_" and db.path() == EVAL_DB.resolve()
+        assert store_module.storage_names()["qdrant_chunks"] == "eval_chunks"
     finally:
         get_settings().database.collection_prefix = previous
-    assert seen == ["guard"]
+        db.use_path(None)
+    assert calls == ["setup"]
 
 
-def test_the_bank_is_ready_only_when_the_knowledge_database_has_bank_chunks(world):
+def test_the_eval_storage_check_refuses_the_apps_own_storage():
+    from eval.config import EVAL_DB
+    runner.assert_eval_storage({"sqlite": str(EVAL_DB), "app_sqlite": "data/harbourline.db", "qdrant_chunks": "eval_chunks"})
+    with pytest.raises(runner.EvalError, match="not the eval database"):
+        runner.assert_eval_storage({"sqlite": "data/harbourline.db", "app_sqlite": "data/harbourline.db", "qdrant_chunks": "eval_chunks"})
+    with pytest.raises(runner.EvalError, match="not an eval_"):
+        runner.assert_eval_storage({"sqlite": str(EVAL_DB), "app_sqlite": "data/harbourline.db", "qdrant_chunks": "chunks"})
+
+
+def test_the_bank_is_ready_only_when_the_app_collections_have_bank_chunks(world):
     store, _, knowledge_data, _ = world
     assert store.bank_ready() is True
     knowledge_data["chunks"].clear()
@@ -213,7 +169,7 @@ def test_the_dry_run_says_where_knowledge_is_read_and_rebuild_bank_only_prints_a
     monkeypatch.setattr(eval_run, "execute", lambda *args: pytest.fail("a dry run must not execute"))
     assert eval_run.main(["--smoke", "--dry-run", "--limit", "1", "--rebuild-bank"]) == 0
     out = capsys.readouterr().out
-    assert "in database 'harbourline_voice'" in out and "'eval_*' collections" in out and "No search index is created" in out
+    assert "read-only from the app's own Qdrant collections" in out and "'eval_*' Qdrant collections" in out and "never written" in out
     assert "--rebuild-bank is no longer needed" in out
     from eval import live
     assert not hasattr(live, "rebuild_bank_documents") and not hasattr(live, "bank_documents_ready")

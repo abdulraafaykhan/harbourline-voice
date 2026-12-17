@@ -3,6 +3,7 @@
 import copy
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from threading import RLock
 from types import SimpleNamespace
 
@@ -90,7 +91,8 @@ class MemoryStore:
             new = row is None
             if new and not upsert:
                 return SimpleNamespace(modified_count=0, matched_count=0)
-            row = row or copy.deepcopy(query)
+            row = row or {key: value for key, value in query.items() if not key.startswith("$") and not isinstance(value, dict)}
+            before = copy.deepcopy(row)
             for operation, fields in update.items():
                 for key, value in fields.items():
                     if operation == "$set" or operation == "$setOnInsert" and new:
@@ -99,10 +101,17 @@ class MemoryStore:
                         row.pop(key, None)
                     elif operation == "$inc":
                         set_value(row, key, (get(row, key) or 0) + value)
+                    elif operation == "$max":
+                        current = get(row, key)
+                        set_value(row, key, value if current is None or value > current else current)
+                    elif operation == "$push":
+                        values = get(row, key) or []
+                        set_value(row, key, [*values, *(value["$each"] if isinstance(value, dict) and "$each" in value else [value])])
                     elif operation == "$addToSet":
                         values = get(row, key) or []
-                        if value not in values:
-                            values.append(value)
+                        for item in value["$each"] if isinstance(value, dict) and "$each" in value else [value]:
+                            if item not in values:
+                                values.append(item)
                         set_value(row, key, values)
                     elif operation == "$pull":
                         set_value(
@@ -114,8 +123,10 @@ class MemoryStore:
                                 if not (matches(item, value) if isinstance(value, dict) else item == value)
                             ],
                         )
+            if not new and row == before:
+                return SimpleNamespace(modified_count=0, matched_count=1)
             self.put(name, query, row)
-            return SimpleNamespace(modified_count=1, matched_count=0 if new else 1)
+            return SimpleNamespace(modified_count=0 if new else 1, matched_count=0 if new else 1)
 
     def count(self, name, query):
         return len(self.find(name, query))
@@ -138,18 +149,37 @@ class MemoryStore:
             self.put("sessions", {"session_id": owner}, row)
             return True
 
-    def aggregate(self, name, pipeline):
-        if "$vectorSearch" in pipeline[0]:
-            query = pipeline[0]["$vectorSearch"]["filter"]
-            # Above retrieval.min_score so the stored rows count as relevant; tests that need other scores override aggregate.
-            return [{**row, "vector_score": 0.9} for row in self.find(name, query)]
-        query = dict(pipeline[0]["$match"])
-        words = set(re.findall(r"\w+", query.pop("$text")["$search"].lower()))
-        rows = self.find(name, query)
+    @contextmanager
+    def transaction(self):
+        with self.lock:
+            yield self
+
+    def put_many(self, name, key, rows):
+        for row in rows:
+            self.put(name, {key: row[key]}, row)
+        return len(rows)
+
+    def vector_search(self, name, vector, filters, limit):
+        # Above retrieval.min_score so the stored rows count as relevant; tests that need other scores override vector_search.
+        return [{**row, "vector_score": 0.9} for row in self.find(name, filters)][:limit]
+
+    def keyword_search(self, name, text, filters, limit):
+        words = set(re.findall(r"\w+", text.lower()))
         hits = sorted(
-            [row for row in rows if words & set(row["text"].lower().split())],
+            [row for row in self.find(name, filters) if words & set(row["text"].lower().split())],
             key=lambda row: len(words & set(row["text"].lower().split())),
             reverse=True,
         )
-        # A stand-in textScore: more matched words, higher score.
-        return [{**row, "keyword_score": 1.5 * len(words & set(row["text"].lower().split()))} for row in hits]
+        # A stand-in BM25 score: more matched words, higher score; two words reach the keyword gate (retrieval.keyword_min_score), one does not.
+        return [{**row, "keyword_score": 3.0 * len(words & set(row["text"].lower().split()))} for row in hits][:limit]
+
+    def reusable_vector(self, content_hash, model):
+        row = self.one("chunks", {"content_hash": content_hash, "embedding_model": model, "embedding": {"$exists": True}})
+        return row["embedding"] if row else None
+
+    def set_embeddings(self, chunk_ids, vectors, payload):
+        for chunk_id, vector in zip(chunk_ids, vectors, strict=True):
+            self.patch("chunks", {"chunk_id": chunk_id}, {"$set": {"embedding": vector, **payload}})
+
+    def expire(self, now=None):
+        return {}

@@ -11,6 +11,7 @@ from app.log import log
 from app.names import missing_terms, question_terms
 from app.rag import _best_sections
 from app.verify import check
+from tests.test_gate1 import FakeEmbeddings
 from tests.test_gate2 import store, verified  # noqa: F401  (shared fixtures)
 from tests.test_rate_and_upload_fixes import own_file
 
@@ -29,14 +30,14 @@ def pdf_sections() -> list[str]:
 def policy(store, verified):
     """The PDF as the app stores it (one section per page). Search finds nothing, as on the eval database (no vector index, weak keyword score)."""
     own_file(store, verified, pdf_sections(), name=NAME)
-    store.aggregate = lambda name, pipeline: []
+    store.vector_search = lambda name, vec, filters, limit: []; store.keyword_search = lambda name, text, filters, limit: []
     return verified
 
 
 def ask(store, session, question, *replies):
     llm = FakeLLM(list(replies) or ["the model must not be asked"])
     with log.request("chat") as state:
-        result = Chat(store, llm=llm, embeddings=None).turn(question, session_id=session["session_id"])
+        result = Chat(store, llm=llm, embeddings=FakeEmbeddings()).turn(question, session_id=session["session_id"])
     return result, llm, state
 
 
@@ -96,7 +97,7 @@ def test_the_privacy_question_names_only_words_the_pdf_holds():
 
 def small_file(store, session):
     own_file(store, session, ["notes.pdf > Page 1\nRight to Privacy: personal information is kept confidential.", "notes.pdf > Page 2\nFees: charges are listed on the notice board."], name="notes.pdf")
-    store.aggregate = lambda name, pipeline: []
+    store.vector_search = lambda name, vec, filters, limit: []; store.keyword_search = lambda name, text, filters, limit: []
 
 
 def test_an_answer_that_cites_a_passage_without_the_topic_is_replaced_in_code(store, verified):

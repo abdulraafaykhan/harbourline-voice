@@ -13,11 +13,9 @@ from pathlib import Path
 from typing import Callable, Protocol
 from uuid import uuid4
 
-import yaml
-
 from eval import judging, metrics
 from eval.checks import Observed, any_of, by_code, key_facts, run_checks
-from eval.config import EVAL_PREFIX, ROOT, EvalConfig
+from eval.config import EVAL_DB, EVAL_PREFIX, ROOT, EvalConfig
 from eval.judge import JevJudge
 from eval.spend import Spend
 
@@ -29,14 +27,18 @@ class EvalError(Exception):
     """A reason the run must not start; the message is shown to the user as is."""
 
 
-def app_db_name() -> str:
-    return yaml.safe_load((ROOT / "config/settings.yaml").read_text(encoding="utf-8"))["database"]["name"]
-
-
 def assert_eval_prefix(prefix: str) -> None:
-    # The prefix is the whole safety net: eval resets and reseeds its collections on every run, in the app's own database.
+    # Eval resets and reseeds its Qdrant collections on every run; the prefix keeps that away from the app's own.
     if prefix != EVAL_PREFIX:
         raise EvalError(f"refusing to run: collection prefix '{prefix}' must be '{EVAL_PREFIX}'")
+
+
+def assert_eval_storage(storage: dict) -> None:
+    """The run wipes and reseeds what it writes to, so it must be pointed at the eval SQLite file and the eval_ Qdrant collections."""
+    if Path(storage["sqlite"]).resolve() != EVAL_DB.resolve() or Path(storage["sqlite"]).resolve() == Path(storage["app_sqlite"]).resolve():
+        raise EvalError(f"refusing to run: SQLite file {storage['sqlite']} is not the eval database ({EVAL_DB})")
+    if not storage["qdrant_chunks"].startswith(EVAL_PREFIX):
+        raise EvalError(f"refusing to run: Qdrant collection {storage['qdrant_chunks']} is not an {EVAL_PREFIX}* collection")
 
 
 # ---------------------------------------------------------------- selecting and estimating
@@ -109,21 +111,21 @@ class ResultStore(Protocol):
     def finish_run(self, run_id: str, fields: dict) -> None: ...
 
 
-class MongoResults:
-    """eval_runs and eval_case_results live in the eval database only."""
+class StoreResults:
+    """eval_runs and eval_case_results live in the eval SQLite file only."""
 
-    def __init__(self):
-        from app.db import collection
-        self.collection = collection
+    def __init__(self, store=None):
+        from app.ingest.store import Store
+        self.store = store or Store()
 
     def start_run(self, run: dict) -> None:
-        self.collection("eval_runs").insert_one(run)
+        self.store.put("eval_runs", {"run_id": run["run_id"]}, run)
 
     def save_result(self, result: dict) -> None:
-        self.collection("eval_case_results").insert_one(result)
+        self.store.put("eval_case_results", {"run_id": result["run_id"], "case_id": result["case_id"]}, result)
 
     def finish_run(self, run_id: str, fields: dict) -> None:
-        self.collection("eval_runs").update_one({"run_id": run_id}, {"$set": fields})
+        self.store.patch("eval_runs", {"run_id": run_id}, {"$set": fields})
 
 
 def cases_file_hash(path: Path = CASES_PATH) -> str:

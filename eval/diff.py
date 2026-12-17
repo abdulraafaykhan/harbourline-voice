@@ -50,11 +50,12 @@ def diff_lines(a_id: str, b_id: str, cases: dict, deltas: list[dict]) -> list[st
 
 
 def load_run(run_id: str, hit_k: list[int]) -> tuple[list[dict], dict]:
-    from app.db import collection
-    run = collection("eval_runs").find_one({"run_id": run_id})
+    from app.ingest.store import Store
+    store = Store()
+    run = store.one("eval_runs", {"run_id": run_id})
     if run is None:
         raise SystemExit(f"ERROR no run {run_id} in the eval database")
-    results = list(collection("eval_case_results").find({"run_id": run_id}))
+    results = store.find("eval_case_results", {"run_id": run_id})
     # A run stored before metrics existed gets them computed from its results.
     return results, run.get("metrics") or metrics.compute_all(results, hit_k)
 
@@ -64,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("run_a")
     parser.add_argument("run_b")
     options = parser.parse_args(argv)
-    from app.db import close_db
+    from app.ingest.store import close_db
     from eval import live
     cfg = load_eval_config()
     try:

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from eval import metrics, ocr_eval, runner
 from eval.checks import any_of, by_code
 from eval.judging import wanted_sufficiency
-from eval.config import ROOT, load_eval_config
+from eval.config import EVAL_DB, EVAL_PREFIX, ROOT, load_eval_config
 
 HIT_K = [1, 3, 5]
 COLLECTIONS = ("eval_runs", "eval_case_results", "eval_ocr_results", "obs_traces", "obs_spans", "obs_events")
@@ -194,7 +194,7 @@ class EvalSeeder:
             jev = round(0.4 if cut else sum(entry["cost_usd"] for entry in judged if not entry["cached"]), 6)
             cfg = self.cfg.model_dump()
             self.rows["eval_runs"].append({
-                "run_id": run_id, "started_at": started, "ended_at": started + timedelta(minutes=9), "status": "done", "db_name": runner.app_db_name(),
+                "run_id": run_id, "started_at": started, "ended_at": started + timedelta(minutes=9), "status": "done", "storage": {"sqlite": EVAL_DB.name, "qdrant_prefix": EVAL_PREFIX},
                 "selection": {"smoke": scope == "smoke", "all": scope == "all", "group": None, "case": None, "limit": None, "case_ids": [case["id"] for case in cases]},
                 "cases_file_hash": f"fixture{number}", "eval_config": cfg, "totals": runner.totals(results), "metrics": computed,
                 "config": {"git_commit": f"fx{number}c0de", "models": {"agent": "groq/openai/gpt-oss-20b"}, "judge": {"model": cfg["jev"]["model"], "version": "1", "low_confidence": 0.6}},
@@ -268,17 +268,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--clear", action="store_true", help="remove seeded rows and stop")
     options = parser.parse_args()
-    from app.db import close_db, collection
+    from app.ingest.store import Store, close_db
     from eval import live
     try:
         live.use_eval_db()
-        print({"removed": {name: collection(name).delete_many({"seeded": True}).deleted_count for name in COLLECTIONS}})
+        store = Store()
+        print({"removed": {name: store.delete(name, {"seeded": True}) for name in COLLECTIONS}})
         if options.clear:
             return
         seed = make()
         for name, rows in seed.rows.items():
             for start in range(0, len(rows), 500):
-                collection(name).insert_many(rows[start:start + 500], ordered=False)
+                store.insert_many(name, rows[start:start + 500])
         print({"seeded": {name: len(rows) for name, rows in seed.rows.items()}})
     finally:
         close_db()

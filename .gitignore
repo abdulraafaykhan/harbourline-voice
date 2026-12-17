@@ -9,7 +9,7 @@ data/
 frontend/dist/
 *.egg-info/
 data/obs_files/
-eval\ocr\imageseval/ocr/images/
+eval/ocr/images/
 eval/results/
 _cleanup_trash/
 mongo_backup/

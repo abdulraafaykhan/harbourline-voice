@@ -1,6 +1,8 @@
 # Database map
 
-The configured `harbourline_voice` database has exactly these 15 application collections, plus five separate `obs_*` observability collections (docs/02, own retention, never deleted by session cleanup). User content expires after 24 hours as a TTL safety net; the 60-second worker cleanup hard-deletes all session-owned content after `session.idle_minutes` without user activity. Audit events remain. Heartbeats update `last_seen` only.
+> **Storage changed from MongoDB.** The records below are SQLite tables (`db.TABLES`) or Qdrant collections (documents, sections, chunks, extractions, rate_tables, rate_rows; embed_cache is kept but unused). "TTL" is now `Store.expire()`; see docs/DECISIONS.md.
+
+The application had exactly these 15 application collections, plus five separate `obs_*` observability collections (docs/02, own retention, never deleted by session cleanup). User content expires after 24 hours as a TTL safety net; the 60-second worker cleanup hard-deletes all session-owned content after `session.idle_minutes` without user activity. Audit events remain. Heartbeats update `last_seen` only.
 
 | Collection | Stored content | Key fields | TTL | Writer |
 |---|---|---|---|---|

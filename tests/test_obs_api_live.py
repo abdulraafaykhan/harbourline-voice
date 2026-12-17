@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from app import obs_api
 from app.config import get_settings
-from app.db import close_db
+from app.ingest.store import close_db
 from app.ingest.store import Store
 from tests.test_obs_api import PAGES
 

@@ -298,48 +298,6 @@ def test_item6_cached_pdf_extractions_chunks_and_vector_reuse(monkeypatch, tmp_p
     assert not any(store.data.get(name) for name in ('ingest_jobs', 'image_cache', 'embed_cache'))
 
 
-def test_item6_migration_preserves_jobs_vectors_images_and_unknown_collections():
-    from scripts.migrate_storage import migrate
-    from app.config import get_settings
-    from app.ingest.models import digest
-    store = MemoryStore()
-    indexes = {}
-    class Collection:
-        def __init__(self, database, name): self.database, self.name = database, name
-        def count_documents(self, query): return store.count(self.name, query)
-        def find(self, query): return store.find(self.name, query)
-        def find_one(self, query): return store.one(self.name, query)
-        def update_one(self, query, change, **kwargs): return store.patch(self.name, query, change, **kwargs)
-        def insert_one(self, row): store.data[self.name].append(row)
-        def drop(self): store.data.pop(self.name, None)
-        def rename(self, name, **kwargs): store.data[name] = store.data.pop(self.name)
-        def index_information(self): return indexes
-        def drop_index(self, name): indexes.pop(name)
-        def create_index(self, *args, **kwargs): pass
-    class Database:
-        name = 'offline-migration'
-        def list_collection_names(self): return list(store.data)
-        def __getitem__(self, name): return Collection(self, name)
-    db = Database()
-    store.data['documents'] = [{'_id': 'doc', 'doc_id': 'doc', 'filename': 'old.pdf', 'title': 'Old document'}]
-    store.data['ingest_jobs'] = [{'_id': 'job', 'doc_id': 'doc', 'state': 'paused_quota', 'stage': 'embed', 'cursor': 4, 'attempts': 2}]
-    store.data['image_cache'] = [{'_id': 'image', 'image_hash': 'hash', 'owner_key': 'bank', 'result': {'text': 'cached'}}]
-    store.data['chunks'] = [{'_id': 'chunk', 'doc_id': 'doc', 'text': 'Cached embedding', 'chunk_id': 'chunk'}]
-    vector = [1.] + [0.] * 767
-    key = f'{get_settings().models.embed}|768|document|{digest("Cached embedding")}'
-    store.data['embed_cache'] = [{'key': key, 'embedding': vector}]
-    store.data['unknown_keep'] = [{'safe': True}]
-    migrate(db)
-    assert store.data['ingest_jobs'] and store.data['image_cache']
-    migrate(db, apply=True)
-    assert not {'ingest_jobs', 'image_cache', 'embed_cache'} & set(store.data)
-    assert store.one('documents', {'doc_id': 'doc'})['job']['cursor'] == 4
-    assert store.one('chunks', {})['embedding'] == vector
-    assert store.one('extractions', {})['result']['text'] == 'cached'
-    assert store.one('extractions', {})['ocr'] == {}
-    assert store.data['unknown_keep'] == [{'safe': True}]
-
-
 def test_item5_slow_reply_keeps_concurrent_upload_and_meter_updates():
     from app.session import Sessions
     store = MemoryStore()

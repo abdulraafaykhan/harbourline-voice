@@ -1,5 +1,5 @@
 """Copy MongoDB to Qdrant. MongoDB is only ever read.
-Usage: uv run python migrate.py inventory | backup | copy | verify
+Usage: uv run python migrate.py inventory | backup | copy | verify --force
 """
 import base64, datetime, math, os, sys, uuid
 from pathlib import Path
@@ -149,6 +149,10 @@ def verify(db, q):
 
 
 if __name__ == "__main__":
+    # Qdrant and SQLite are the live stores now; "copy" would overwrite newer rows with old MongoDB data.
+    if "--force" not in sys.argv:
+        sys.exit("Refusing to run: the app no longer uses MongoDB. Add --force only if you mean it.\n" + __doc__)
+    sys.argv.remove("--force")
     step = sys.argv[1] if len(sys.argv) > 1 else ""
     if step not in ("inventory", "backup", "copy", "verify"):
         sys.exit(__doc__)

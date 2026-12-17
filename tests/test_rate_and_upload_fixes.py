@@ -149,9 +149,9 @@ def own_file(store, session, texts, *, name="policy.pdf", status="Ready"):
 
 
 def forbid_search(store):
-    def refuse(name, pipeline):
+    def refuse(*args):
         raise AssertionError("a summary must not search")
-    store.aggregate = refuse
+    store.vector_search = store.keyword_search = refuse
 
 
 def test_a_summary_of_a_large_file_sends_its_own_sections_in_order_without_any_search(store, verified):
@@ -187,7 +187,7 @@ def test_the_summary_text_is_cut_to_the_context_budget_in_page_order(store, veri
 def test_a_question_that_is_not_a_summary_still_searches_a_large_file(store, verified):
     own_file(store, verified, POLICY)
     searched = []
-    store.aggregate = lambda name, pipeline: searched.append(name) or []
+    store.vector_search = lambda name, vec, filters, limit: searched.append(name) or []; store.keyword_search = lambda name, text, filters, limit: []
     Chat(store, llm=FakeLLM(["x"]), embeddings=FakeEmbeddings()).turn("what does this document say about topic 3", session_id=verified["session_id"])
     assert searched
 

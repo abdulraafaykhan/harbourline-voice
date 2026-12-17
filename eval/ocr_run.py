@@ -57,15 +57,16 @@ class OcrResults(Protocol):
     def save(self, doc: dict) -> None: ...
 
 
-class MongoOcrResults:
-    def __init__(self):
-        from app.db import collection
-        self.collection = collection("eval_ocr_results")
-        self.collection.create_index([("run_id", 1), ("type", 1), ("mode", 1)])
+class StoreOcrResults:
+    """eval_ocr_results in the eval SQLite file."""
+
+    def __init__(self, store=None):
+        from app.ingest.store import Store
+        self.store = store or Store()
 
     def save(self, doc: dict) -> None:
-        self.collection.insert_one(doc)
-
+        identity = {key: doc[key] for key in ("run_id", "type", "mode", "image") if key in doc}
+        self.store.put("eval_ocr_results", identity, doc)
 
 def image_doc(run_id: str, mode: str, name: str, truth: dict, **fields) -> dict:
     info = truth["images"][name]
@@ -154,17 +155,13 @@ def summary_lines(run_id: str, by_mode: dict[str, dict]) -> list[str]:
 
 def execute(options, cfg: EvalConfig, truth: dict, names: list[str]) -> int:
     from app.config import get_settings
-    from app.db import close_db, collection, normal_indexes
-    from app.ingest.store import Store
+    from app.ingest.store import Store, close_db
     from app.llm import QuotaGuard
     from eval import live
     try:
         live.use_eval_db()
-        for name in ("quota_usage", "extractions"):
-            for keys, index_options in normal_indexes()[name]:
-                collection(name).create_index(keys, **index_options)
         types, images_dir, run_id = truth["meta"]["types"], ROOT / cfg.ocr.images_dir, new_run_id()
-        store = MongoOcrResults()
+        store = StoreOcrResults()
         quota = QuotaGuard()
         started, before = datetime.now(timezone.utc), quota.remaining()["vlm"]
         if options.cascade:

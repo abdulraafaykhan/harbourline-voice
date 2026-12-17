@@ -12,8 +12,8 @@ from starlette.concurrency import run_in_threadpool
 
 from app import obs
 from app.config import ROOT, get_settings
-from app.db import close_db, index_status, ping
 from app.ingest.models import utcnow
+from app.ingest.store import Store, close_db, ping
 from app.llm import QuotaGuard
 from app.log import log
 from app.eval_api import router as eval_router
@@ -36,7 +36,7 @@ class SPAStaticFiles(StaticFiles):
 def health_checks() -> dict:
     settings = get_settings()
     ping()
-    indexes = index_status()
+    indexes = Store().health()
     return {
         "status": "ok" if indexes["ready"] else "degraded",
         "db": "ok",
@@ -70,12 +70,15 @@ async def lifespan(app: FastAPI):
         log.step("API", "startup checks", **state)
         if state["status"] != "ok":
             raise RuntimeError(
-                "Required indexes are not READY; run scripts/create_indexes.py"
+                "Tables, collections or indexes are missing; run scripts/create_indexes.py (and scripts/rebuild_chunks.py)"
             )
         # No tab survives a restart. Expiring (not clearing) each claim frees it for a new tab,
         # while a tab that is still open keeps it on its next heartbeat.
         freed = await run_in_threadpool(expire_tab_claims, app.state.api.store)
         log.step("SESSION", "tab claims expired at startup", count=freed)
+        # What MongoDB's TTL indexes did on their own; afterwards the upload worker repeats it every worker.cleanup_seconds (60).
+        removed = await run_in_threadpool(app.state.api.store.expire)
+        log.step("CLEANUP", "expired rows deleted at startup", **removed)
         snapshot = await run_in_threadpool(obs.write_config_snapshot)
         log.step("API", "config snapshot", snapshot=snapshot)
         from app.uploads import UploadWorker
@@ -88,7 +91,7 @@ async def lifespan(app: FastAPI):
             worker.stop()
     finally:
         shutdown_tokens()
-        # Drain queued observability writes before the shared Mongo client closes.
+        # Drain queued observability writes before the database connections close.
         await run_in_threadpool(obs.writer.flush)
         close_db()
 

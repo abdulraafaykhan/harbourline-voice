@@ -32,20 +32,21 @@ def store():
 
 
 def scored(store, vector, keyword):
-    """A store whose searches return the scores seen in the real traces (Atlas cosine and textScore)."""
+    """A store whose searches return the scores seen in the real traces (plain cosine and BM25; the old Atlas numbers converted with 2*x-1)."""
     base = {'chunk_id': 'c1', 'section_id': 's1', 'doc_id': 'd1', 'text': 'Cheque books are available with 20, 40 or 60 leaves.', 'page': 1, 'version': '1',
             'effective_date': '2026-10-01', 'confidence': 1.0, 'namespace': 'bank', 'owner_key': 'bank', 'lifecycle': 'active', 'product': 'debit_card', 'doc_type': 'policy'}
     store.put('chunks', {'chunk_id': 'c1'}, base)
-    store.aggregate = lambda name, stages: [{**base, 'vector_score': vector}] if '$vectorSearch' in stages[0] else [{**base, 'keyword_score': keyword}]
+    store.vector_search = lambda name, vec, filters, limit: [{**base, 'vector_score': vector}]
+    store.keyword_search = lambda name, text, filters, limit: [{**base, 'keyword_score': keyword}]
     return store
 
 
 def test_relevance_gate_uses_absolute_scores_on_the_two_failing_questions(store):
     # "how many pages does the chequebook have at maximum": the model guessed product=cheque_book, which matches no chunk.
-    found = search_knowledge('maximum pages chequebook', product='cheque_book', store=scored(store, 0.869, 0.55), embeddings=FakeEmbeddings())
+    found = search_knowledge('maximum pages chequebook', product='cheque_book', store=scored(store, 0.738, 0.55), embeddings=FakeEmbeddings())
     assert found['code'] == 'OK' and not found['data']['no_good_match'] and found['data']['items']
     # "i want to increase the daily limit of my card": the best hit is unrelated, yet it still ranked first.
-    for query, vector, keyword in [('increase daily limit', 0.778, 0.54), ('daily limit increase policy', 0.787, 0.83)]:
+    for query, vector, keyword in [('increase daily limit', 0.556, 0.54), ('daily limit increase policy', 0.574, 0.83)]:
         missed = search_knowledge(query, product='debit_card', store=scored(store, vector, keyword), embeddings=FakeEmbeddings())
         assert missed['data']['no_good_match'] and missed['data']['items'] == []
 

@@ -1,6 +1,6 @@
 """python -m eval.run --smoke | --all | --group NAME | --case ID  [--limit N] [--dry-run] [--no-judge]
 
-Runs the cases in eval/cases/chat_cases.yaml against the real chat pipeline on the eval database (config/eval.yaml), applies the code checks,
+Runs the cases in eval/cases/chat_cases.yaml against the real chat pipeline on the eval storage (its own SQLite file and eval_ Qdrant collections; config/eval.yaml), applies the code checks,
 asks Jev the three judge questions where code cannot decide, and prints metrics. Real model calls are made unless --dry-run is given;
 the estimate (including the Jev calls) is printed before anything starts.
 """
@@ -8,7 +8,7 @@ import argparse
 from datetime import datetime, timezone
 
 from eval import calibration, metrics, runner
-from eval.config import EVAL_PREFIX, ROOT, EvalConfig, load_eval_config, load_jev_key
+from eval.config import EVAL_DB, EVAL_PREFIX, ROOT, EvalConfig, load_eval_config, load_jev_key
 from eval.knowledge import describe
 from scripts.eval_validate_cases import validate
 
@@ -37,7 +37,7 @@ def run_document(run_id: str, options, cfg: EvalConfig, cases: list[dict]) -> di
               "fallback_chain": snapshot["fallback_chain"], "retrieval": settings.retrieval, "verify": settings.verify,
               "knowledge_path": settings.router["knowledge_path"], "prompt_hashes": snapshot["prompt_hashes"],
               "judge": {"model": cfg.jev.model, "version": cfg.jev.judge_version, "low_confidence": cfg.jev.low_confidence}}
-    return {"run_id": run_id, "started_at": datetime.now(timezone.utc), "ended_at": None, "status": "running", "db_name": settings.database.name,
+    return {"run_id": run_id, "started_at": datetime.now(timezone.utc), "ended_at": None, "status": "running", "storage": {"sqlite": EVAL_DB.name, "qdrant_prefix": EVAL_PREFIX},
             "selection": {"smoke": options.smoke, "all": options.everything, "group": options.group, "case": options.case, "limit": options.limit, "case_ids": [case["id"] for case in cases]},
             "cases_file_hash": runner.cases_file_hash(), "eval_config": cfg.model_dump(), "config": obs.sanitize(config)}
 
@@ -51,7 +51,7 @@ def build_judge(cfg: EvalConfig, options, spend):
     if key is None:
         print("WARNING: TYPESAFE_API_KEY is not set, so new judgments are marked not_judged (cached ones still apply).")
     client = judge_module.make_client(cfg.jev, key) if key else None
-    return judge_module.JevJudge(cfg.jev, judge_module.MongoJudgments(), spend, client, clean=live.make_cleaner())
+    return judge_module.JevJudge(cfg.jev, judge_module.StoreJudgments(), spend, client, clean=live.make_cleaner())
 
 
 def judge_line(judge, spend) -> str:
@@ -61,7 +61,7 @@ def judge_line(judge, spend) -> str:
 def execute(options, cfg: EvalConfig, data: dict, cases: list[dict]) -> int:
     from app import obs
     from app.config import get_settings
-    from app.db import close_db
+    from app.ingest.store import close_db
     from app.log import mask_text
     from eval import live
     from eval.spend import Spend
@@ -73,10 +73,10 @@ def execute(options, cfg: EvalConfig, data: dict, cases: list[dict]) -> int:
         live.reset_eval_db()
         pipeline = live.LivePipeline(cfg, data["seed_aliases"])
         if not pipeline.store.bank_ready():
-            print(f"WARNING: no bank documents in database '{get_settings().database.name}', so knowledge questions will be declined. Ingest them there (scripts\\ingest_bank_docs.py).")
+            print(f"WARNING: no bank documents in the app's Qdrant collections, so knowledge questions will be declined. Ingest them there (scripts\\ingest_bank_docs.py).")
         run_id = runner.new_run_id()
         obs.eval_run_id = run_id
-        results = runner.MongoResults()
+        results = runner.StoreResults()
         results.start_run(run_document(run_id, options, cfg, cases))
         spend = Spend(cfg.budget_usd)
         judge = build_judge(cfg, options, spend)

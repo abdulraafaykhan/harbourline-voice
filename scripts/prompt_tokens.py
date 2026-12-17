@@ -65,7 +65,7 @@ def measure(label, question, verified, upload, call, result):
                                         'created_at': session['expires_at'], 'expires_at': session['expires_at']})
         store.data['sections'].append({'section_id': 's', 'doc_id': 'doc_x', 'owner_key': session['session_id'], 'page_start': 1, 'text': EXTRACTION})
     chunks = [{'chunk_id': f'c{n}', 'section_id': f's{n}', 'doc_id': 'd', 'text': PASSAGE + f'Part {n}.', 'page': 2, 'version': '1', 'effective_date': '2026-10-01', 'confidence': 1.0, 'namespace': 'bank', 'owner_key': 'bank', 'lifecycle': 'active'} for n in range(3)]
-    store.aggregate = lambda name, stages: [{**row, 'vector_score': 0.9} for row in chunks] if '$vectorSearch' in stages[0] else [{**row, 'keyword_score': 3.0} for row in chunks]
+    store.vector_search = lambda name, vector, filters, limit: [{**row, 'vector_score': 0.9} for row in chunks]; store.keyword_search = lambda name, text, filters, limit: [{**row, 'keyword_score': 3.0} for row in chunks]
     for row in chunks:
         store.put('chunks', {'chunk_id': row['chunk_id']}, row)
     replies = [{'tool_calls': [call]}, 'Done.'] if call else ['Done [1].']

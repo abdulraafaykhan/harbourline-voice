@@ -58,7 +58,7 @@ def cost(model: str, tokens_in: int, tokens_out: int) -> tuple[float, float]:
 
 
 def _keys(value):
-    # Mongo field names must not start with $ or contain dots; query filters such as {"$gt": ...} do.
+    # Stored keys never start with $ or contain dots (kept from the MongoDB days so the stored shape did not change); query filters such as {"$gt": ...} do.
     if isinstance(value, dict):
         return {re.sub(r'^\$', '_', str(key)).replace('.', '_'): _keys(child) for key, child in value.items()}
     if isinstance(value, list):
@@ -78,7 +78,7 @@ def _round(value):
 
 
 def sanitize(value):
-    """JSON-plain, masked exactly like terminal logs, with Mongo-safe keys."""
+    """JSON-plain, masked exactly like terminal logs, with plain keys (no leading $, no dots)."""
     from app.log import mask_payload
     return _keys(mask_payload(_round(json.loads(json.dumps(value, default=str, ensure_ascii=False)))))
 
@@ -88,21 +88,39 @@ def _cap(value, limit: int):
     return (value, False) if len(text) <= limit else (text[:limit], True)
 
 
-def mongo_sink(batch: list[tuple]) -> None:
-    from pymongo import InsertOne, UpdateOne
-    from app.db import collection
-    grouped: dict[str, list] = {}
-    for op in batch:
-        grouped.setdefault(op[1], []).append(InsertOne(op[2]) if op[0] == INSERT else UpdateOne(op[2], op[3], upsert=op[4]))
-    for name, operations in grouped.items():
-        collection(name).bulk_write(operations, ordered=False)
+def sqlite_sink(batch: list[tuple]) -> None:
+    """The whole batch in one transaction: one commit for many spans and events, and a failure keeps none of it half-written."""
+    from app import db
+    pending: dict[str, list] = {}
+
+    def flush_inserts() -> None:
+        for name, rows in pending.items():
+            try:
+                db.insert_many(name, rows)
+            except db.DuplicateKey:
+                # One repeated id must not cost the rest of the batch.
+                for row in rows:
+                    try:
+                        db.insert_many(name, [row])
+                    except db.DuplicateKey:
+                        pass
+        pending.clear()
+
+    with db.transaction():
+        for op in batch:
+            if op[0] == INSERT:
+                pending.setdefault(op[1], []).append(op[2])
+            else:
+                flush_inserts()
+                db.patch(op[1], op[2], op[3], upsert=op[4])
+        flush_inserts()
 
 
 class Writer:
     """Bounded queue plus one daemon thread; put() never blocks and never raises."""
 
     def __init__(self, sink=None):
-        self.sink = sink or mongo_sink
+        self.sink = sink or sqlite_sink
         self.queue: Queue | None = None
         self.dropped = self.failed = 0
         self._lock = Lock()

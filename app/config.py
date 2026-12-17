@@ -16,7 +16,6 @@ class Secrets(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
     groq_api_key: SecretStr = Field(min_length=1)
     gemini_api_key: SecretStr = Field(min_length=1)
-    mongodb_uri: SecretStr = Field(min_length=1)
     # Optional so the chat starts without it; /api/obs/* answers 401 to everyone until it is set.
     admin_token: SecretStr | None = None
     log_level: str | None = None
@@ -44,14 +43,17 @@ class Quotas(BaseModel):
     upload_guard_percent: int = Field(gt=0, le=100)
 
 
+class Storage(BaseSettings):
+    """Where the data lives. Not secret, but read the same way (environment, then .env) and usable without API keys."""
+    model_config = SettingsConfigDict(env_file=ROOT / ".env", extra="ignore")
+    qdrant_url: str = "http://127.0.0.1:6333"
+    sqlite_path: str = "data/harbourline.db"
+
+
 class Database(BaseModel):
-    name: str = Field(min_length=1)
-    timeout_ms: int = Field(gt=0)
-    max_pool_size: int = Field(gt=0)
-    index_poll_seconds: float = Field(gt=0)
-    index_wait_seconds: float = Field(gt=0)
-    vector_index: str = Field(min_length=1)
-    # Empty for the app. The eval run sets "eval_" in its own process so its rows land in eval_* collections of the same database.
+    qdrant_timeout_seconds: float = Field(gt=0)
+    sqlite_busy_seconds: float = Field(gt=0)
+    # Empty for the app. The eval run sets "eval_" in its own process so its Qdrant collections are eval_* ones (SQLite uses a separate file).
     collection_prefix: str = ""
 
 
@@ -223,3 +225,8 @@ def load_settings(root: Path = ROOT, secrets: Secrets | None = None) -> Settings
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     return load_settings()
+
+
+@lru_cache(maxsize=1)
+def get_storage() -> Storage:
+    return Storage()

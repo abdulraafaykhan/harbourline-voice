@@ -1,4 +1,5 @@
-# 02 Data model (MongoDB Atlas M0, database `harbourline_voice`)
+# 02 Data model (SQLite and Qdrant)
+> **Storage changed from MongoDB Atlas.** The tables in `db.TABLES` (users, accounts, cards, transactions, requests, pending_actions, sessions, quota_usage, audit_log and the `obs_*` ones) are SQLite tables in `data/harbourline.db` (`app/db.py`: id + JSON record, unique and lookup indexes defined there). `documents`, `sections`, `chunks`, `extractions`, `rate_tables` and `rate_rows` are Qdrant collections (`app/qdrant_store.py`): a chunk has a `dense` vector (the embedding) and a `sparse` BM25 vector, everything else is payload, with payload indexes on namespace, owner_key, lifecycle and the lookup fields. The field lists below still describe the records. "TTL" below is now `Store.expire()` (startup and every minute). Dates are stored as fixed-format UTC text and read back as aware datetimes (`app/records.py`).
 
 ## Conventions
 - Money: integer paise (`amount_paise`). Code formats ₹ (Indian digit grouping, e.g. ₹1,25,000.50).

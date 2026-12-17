@@ -109,9 +109,10 @@ retrieval:
   parents_to_model: 5
   context_token_budget: 1200
   # A customer's upload is one small file searched on its own, so it has its own gate. Measured on a 7-page policy PDF:
-  # questions about it score 0.83-0.88 (vague ones such as "summarise this document" 0.81), unrelated ones at most 0.77.
-  upload_min_score: 0.79
-  upload_keyword_min_score: 3.0
+  # questions about it scored 0.83-0.88 (vague ones such as "summarise this document" 0.81), unrelated ones at most 0.77 on Atlas's (1+cos)/2 scale.
+  # Scores are plain cosine now (Qdrant), so every vector threshold is 2*old - 1.
+  upload_min_score: 0.58
+  upload_keyword_min_score: 5.4   # BM25 like keyword_min_score, with the same 1.2x margin the old 3.0 had over 2.5; not measured on uploads yet
   # A weak match on an upload falls back to the file's own sections, ranked by the question's words
   # (rarer words count more, and so do words on short heading lines); the best ones are sent within context_token_budget.
   section_min_score: 1.0
@@ -124,9 +125,13 @@ retrieval:
   min_passage_tokens: 50      # a passage that would be trimmed below this is dropped
   repeat_query_similarity: 0.7  # word overlap (Jaccard) at which a query counts as a repeat of an earlier one
   # Absolute relevance gate (not RRF rank). Measured on gemini-embedding-001 over the sample bank documents:
-  # on-topic questions score 0.87+ (vector), off-topic ones at most 0.79, so 0.83 sits in the gap. Re-tune when the corpus or embedding model changes.
-  min_score: 0.83             # best vector similarity needed to answer (bank documents)
-  keyword_min_score: 2.5      # or a best keyword (textScore) at least this strong; on-topic 1.5-3.9, off-topic up to 1.1, so only strong lexical matches count
+  # on-topic questions scored 0.87+ (vector), off-topic ones at most 0.79 on Atlas's (1+cos)/2 scale; as cosine that is 0.74+ and at most 0.58, so 0.66 sits in the gap. Re-tune when the corpus or embedding model changes.
+  min_score: 0.66             # best vector similarity (cosine) needed to answer (bank documents)
+  # or a best keyword (BM25) at least this strong, so only strong lexical matches count. Was a MongoDB textScore of 2.5; BM25 is a different scale.
+  # Measured on the 70 bank chunks with 46 on-topic questions (eval/gate1_queries.json, the knowledge eval cases) and 10 off-topic ones:
+  # on-topic best scores 3.4-26 (only 'what offers are available right now' 3.4 and one at 4.7 are below 5), off-topic 0-3.9 except a question the
+  # corpus really covers (resetting mobile banking access, 12.5). 4.5 sits in that gap. Re-measure when the corpus changes.
+  keyword_min_score: 4.5
 
 statement:
   presets: [last_5, last_10, last_30_days, custom]
@@ -152,12 +157,8 @@ logging:
   slow_query_ms: 300
 
 database:
-  name: harbourline_voice
-  timeout_ms: 15000
-  max_pool_size: 10
-  index_poll_seconds: 5
-  index_wait_seconds: 600
-  vector_index: chunks_vector
+  qdrant_timeout_seconds: 15
+  sqlite_busy_seconds: 10
 
 llm:
   timeout_seconds: 25

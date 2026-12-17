@@ -71,8 +71,9 @@ meter = TokenMeter()
 
 
 @contextmanager
-def token_scope(session_id, store=None):
-    if store is not None:
+def token_scope(session_id, store=None, *, restore=True):
+    # restore=False: the caller already loaded this session's counters (async code does that in a worker thread, off the event loop).
+    if store is not None and restore:
         row = store.one('sessions', {'session_id': session_id}) or {}
         meter.restore(session_id, row.get('counters', {}).get('tokens', {}))
     state = empty()

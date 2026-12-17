@@ -6,9 +6,11 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[1]
-# Eval runs share the app's database but write only to collections with this prefix (eval_users, eval_obs_traces, eval_runs, ...).
-# Hard-coded on purpose: it is the safety net that keeps a run's wipe-and-reseed away from the app's own collections.
+# An eval run has its own storage: its own SQLite file and, in Qdrant, collections with this prefix (eval_chunks, ...). The bank's documents
+# are read from the app's own Qdrant collections, read only. Hard-coded on purpose: it is the safety net that keeps a run's wipe-and-reseed
+# away from the app's own data.
 EVAL_PREFIX = "eval_"
+EVAL_DB = ROOT / "data/eval/eval.db"
 
 
 class JevConfig(BaseModel):

@@ -169,8 +169,11 @@ class Flows:
         request = {'idempotency_key': key, 'request_id': uuid4().hex, 'source_token': active['pending_token'], 'user_id': session['auth']['user_id'], 'account_id': session['auth']['account_id'], 'type': active['flow'], 'slots': active['slots'], 'details': active['slots'], 'ref_no': ref, 'status': 'pending', 'created_at': now, 'submitted_at': now, 'expected_by': (now + timedelta(days=definition['expected_days'][selector])).date().isoformat()}
         try:
             # One atomic set-on-insert plus the unique key makes retries safe after ambiguous timeouts.
-            self.store.patch('requests', {'idempotency_key': key}, {'$setOnInsert': request}, upsert=True)
-            request = self.store.one('requests', {'idempotency_key': key})
+            # The request and the confirmation of its pending action are saved together: never one without the other.
+            with self.store.transaction():
+                self.store.patch('requests', {'idempotency_key': key}, {'$setOnInsert': request}, upsert=True)
+                request = self.store.one('requests', {'idempotency_key': key})
+                self.store.patch('pending_actions', {'token': pending['token']}, {'$set': {'status': 'confirmed', 'idempotency_key': key}})
         except Exception as exc:
             log.step('FLOW', 'submit failed', error=type(exc).__name__)
             try:
@@ -184,7 +187,6 @@ class Flows:
         log.trace(flow_outcome={'flow': request['type'], 'outcome': 'submitted'})
         log.step('FLOW', 'submitted', flow=request['type'], reference=request['ref_no'])
         try:
-            self.store.patch('pending_actions', {'token': pending['token']}, {'$set': {'status': 'confirmed', 'idempotency_key': key}})
             audit_id = uuid4().hex
             self.store.put('audit_log', {'event_id': audit_id}, {'event_id': audit_id, 'event_type': 'submit', 'session_id': session['session_id'], 'user_id': session['auth']['user_id'], 'ref_no': request['ref_no'], 'created_at': now, 'expires_at': now + timedelta(days=cfg.retention['audit_log_days'])})
         except Exception as exc:

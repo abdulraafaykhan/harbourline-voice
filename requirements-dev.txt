@@ -5,3 +5,6 @@ pluggy==1.7.0
 pytest==9.1.1
 pytest-asyncio==1.4.1
 ruff==0.17.2
+# Only for the one-off MongoDB copy scripts (migrate.py, to_sqlite.py, show_diff.py); the app itself no longer uses MongoDB.
+pymongo==4.19.0
+dnspython==2.9.0

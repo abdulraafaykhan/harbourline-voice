@@ -4,7 +4,7 @@ import json
 import re
 import sys
 from pathlib import Path
-from time import monotonic, sleep
+
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -66,25 +66,7 @@ def run_live_gate():
             )
     report["chunks"] = store.count("chunks", {"namespace": "bank"})
     queries = json.loads((ROOT / "eval/gate1_queries.json").read_text())
-    # Atlas indexes update asynchronously; wait for a known phrase to be searchable.
-    deadline = monotonic() + cfg.knowledge["retrieval"]["index_wait_seconds"]
-    while monotonic() < deadline:
-        probe = store.aggregate(
-            "chunks",
-            [
-                {
-                    "$match": {
-                        "namespace": "bank",
-                        "lifecycle": "active",
-                        "$text": {"$search": "NEFT"},
-                    }
-                },
-                {"$limit": 1},
-            ],
-        )
-        if probe:
-            break
-        sleep(cfg.knowledge["retrieval"]["index_poll_seconds"])
+    # Qdrant answers as soon as a write returns, so there is no index to wait for.
     retrieval = []
     for case in track(queries, description="Gate 1 real hybrid retrieval"):
         result = search_knowledge(case["query"], store=store)

@@ -60,9 +60,15 @@ retrieval:
   max_top_k: 6
   min_query_chars: 3
   max_query_chars: 300
-  vector_num_candidates: 100
-  index_wait_seconds: 180
-  index_poll_seconds: 3
+  # Keyword search is BM25 over sparse vectors (Qdrant applies the IDF part). Words are lowercased, stopwords dropped and plain words
+  # lightly stemmed (plurals, -ing, -ed); numbers, words with digits and the codes listed in `keep` are never stemmed.
+  bm25:
+    k1: 1.2
+    b: 0.75
+    avg_len: 25           # average tokens per chunk, measured on the sample bank documents (72 chunks); re-measure when the corpus changes
+    # Bank codes that are never stemmed ("imps" must not become "imp"). Numbers and any word with a digit in it are never stemmed either.
+    keep: [faq, inr, neft, imps, rtgs, upi, otp, pan, cvv, pin, ifsc, kyc, emi, atm, gst, tds, nri]
+    stopwords: [a, about, after, all, also, am, an, and, any, are, as, at, be, been, but, by, can, could, did, do, does, for, from, had, has, have, how, i, if, in, into, is, it, its, me, my, no, not, of, "on", or, our, so, such, than, that, the, their, them, then, there, these, they, this, those, to, was, we, were, what, when, where, which, who, will, with, would, you, your]
   tenure_max_months: 480
   rate_years_from_months: 36         # a tenure of at least this many months, and whole years, is stated in years (240 -> 20 years); shorter ones in months
   rate_keys: [rate_percent, fee_percent, amount_paise]

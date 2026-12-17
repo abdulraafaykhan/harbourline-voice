@@ -33,10 +33,10 @@ class Embeddings:
             if isinstance(self.llm, FakeLLM):
                 key = "fake|" + key
             model = ('fake|' if isinstance(self.llm, FakeLLM) else '') + cfg.models.embed
-            cached = self.store.one('chunks', {'content_hash': digest(safe), 'embedding_model': model, 'embedding': {'$exists': True}}) if not query else None
+            stored = self.store.reusable_vector(digest(safe), model) if not query else None
             disk = ROOT / "data/test_cache" / f"embedding_{digest(key)}.json"
-            if cached and (not cached.get('expires_at') or cached['expires_at'] > utcnow()):
-                vector = cached["embedding"]
+            if stored is not None:
+                vector = stored
                 log.step('EMBED', 'chunk vector reused', why='same content hash and embedding model')
             elif disk.exists():
                 vector = json.loads(disk.read_text())

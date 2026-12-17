@@ -400,14 +400,13 @@ def test_rrf_filters_superseded_and_no_good_match(store, sandbox):
     )
     found = search_knowledge("NEFT charges", store=store, embeddings=FakeEmbeddings())
     assert [row["chunk_id"] for row in found["data"]["items"]] == ["active"]
-    aggregate = store.aggregate
-    store.aggregate = lambda name, stages: (
-        [{**base, "vector_score": 0.1}] if "$vectorSearch" in stages[0] else []
-    )
+    vector_search, keyword_search = store.vector_search, store.keyword_search
+    store.vector_search = lambda name, vec, filters, limit: [{**base, "vector_score": 0.1}]
+    store.keyword_search = lambda name, text, filters, limit: []
     assert search_knowledge(
         "unrelated zebras", store=store, embeddings=FakeEmbeddings()
     )["data"]["no_good_match"]
-    store.aggregate = aggregate
+    store.vector_search, store.keyword_search = vector_search, keyword_search
 
 
 def test_crash_resumes_embedding_stage_without_reparse(store, sandbox, monkeypatch):

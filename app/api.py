@@ -193,16 +193,20 @@ class API:
         return jsonable_encoder(response)
 
     async def upload(self, request: Request, file: UploadFile = File(...), session_id: str = Form(...), client_id: str = Form(...)):
-        with token_scope(session_id, self.store):
+        from starlette.concurrency import run_in_threadpool
+        # Database calls block, so none runs on the event loop: they go to a worker thread.
+        row = await run_in_threadpool(self.store.one, "sessions", {"session_id": session_id})
+        meter.restore(session_id, ((row or {}).get("counters") or {}).get("tokens", {}))
+        with token_scope(session_id, self.store, restore=False):
             return await self._metered_upload(request, file, session_id, client_id)
 
     async def _metered_upload(self, request, file, session_id, client_id):
-        self.owned(request, session_id, client_id, touch=True)
+        from starlette.concurrency import run_in_threadpool
+        await run_in_threadpool(lambda: self.owned(request, session_id, client_id, touch=True))
         log.trace(session_id=session_id)
         cfg = get_settings()
         content = await file.read(cfg.uploads["max_mb"] * 1024 * 1024 + cfg.ui["upload_read_extra_bytes"])
         log.step("UPLOAD", "received", name=file.filename, bytes=len(content))
-        from starlette.concurrency import run_in_threadpool
         try:
             card = await run_in_threadpool(self.uploads.save, session_id, file.filename or "", content)
         except (InvalidFile, ValueError) as exc:

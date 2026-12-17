@@ -10,8 +10,8 @@ A demo banking chatbot for a fictional bank, **Harbourline Bank** (Mumbai, INR).
 - A CrewAI agent chooses tools. Plain code owns authentication, flow state, validation, confirmation and submission. **The LLM proposes, code disposes.**
 - An Observability page (same app, `/observability`) shows chats, sessions, tool runs, retrieval, ingestion, OCR/VLM, model fallback, latency, tokens and cost.
 
-Location: `C:\Projects\harbourline-voice` (Windows, PowerShell). Git branch `main`. This is a standalone project with its own repo and its own MongoDB database (`harbourline_voice`); never touch any other project folder or database.
-Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Database MongoDB Atlas free cluster (M0).
+Location: `C:\Projects\harbourline-voice` (Windows, PowerShell). Git branch `main`. This is a standalone project with its own repo and its own storage (SQLite file `data/harbourline.db` and the local Qdrant collections, see `docker-compose.yml`); never touch any other project folder or database. MongoDB is no longer used; its data and `mongo_backup/` stay untouched.
+Python 3.12 via uv, venv at `.venv`. Backend FastAPI. Frontend React (Vite). Storage: SQLite for records (`app/db.py`), Qdrant for documents, chunks and vectors (`app/qdrant_store.py`); only `app/ingest/store.py` is used by the rest of the code.
 
 ## Docs (read the ones your task lists)
 - `docs/01-architecture.md` request flow, components, models

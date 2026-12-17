@@ -2,7 +2,7 @@
 
 Local demo with fake data. A customer upload is copied unchanged to data/obs_files/originals/{doc_id}/original.{ext} at upload time
 (previews.customer_uploads = original) and kept for previews.customer_retention_days, separate from the session files that are deleted
-at idle timeout. Bank documents are read from their own folder and never copied. MongoDB holds metadata only (obs_documents, obs_previews);
+at idle timeout. Bank documents are read from their own folder and never copied. The database holds metadata only (obs_documents, obs_previews);
 every preview is rendered on demand from the stored original and cached on disk. Uploaded content is untrusted: nothing is rendered as
 HTML and nothing is run (the only subprocess is LibreOffice converting a pptx, when it is installed and configured).
 """

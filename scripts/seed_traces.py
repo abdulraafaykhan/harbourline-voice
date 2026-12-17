@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import obs
 from app.config import get_settings
-from app.db import close_db, collection
+from app.ingest.store import Store, close_db
 from app.reasons import upload_reason
 from scripts.seed_files import SampleFiles, TABLES, remove_files
 
@@ -508,8 +508,8 @@ class Seeder:
 
 
 def clear() -> dict:
-    remove_files(list(collection('obs_documents').find({'seeded': True}, {'doc_id': 1, 'owner': 1})))
-    return {name: collection(name).delete_many({'seeded': True}).deleted_count for name in NAMES}
+    remove_files(Store().find('obs_documents', {'seeded': True}, projection={'doc_id': 1, 'owner': 1}))
+    return {name: Store().delete(name, {'seeded': True}) for name in NAMES}
 
 
 def main() -> None:
@@ -525,7 +525,7 @@ def main() -> None:
         batches = {'obs_traces': seed.traces, 'obs_spans': seed.spans, 'obs_events': seed.events, 'obs_sessions': seed.sessions, 'obs_config_snapshots': seed.snapshot_docs(), 'obs_documents': seed.documents}
         for name, rows in batches.items():
             for start in range(0, len(rows), 500):
-                collection(name).insert_many(rows[start:start + 500], ordered=False)
+                Store().insert_many(name, rows[start:start + 500])
         print({'seeded': {name: len(rows) for name, rows in batches.items()}})
     finally:
         close_db()

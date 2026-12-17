@@ -144,7 +144,7 @@ def test_database_down_never_breaks_a_turn(monkeypatch):
     cfg = get_settings().observability
     cfg.enabled, cfg.flush_seconds = True, 0.01
     monkeypatch.setattr(obs, 'writer', obs.Writer())
-    monkeypatch.setattr('app.db.collection', lambda name: (_ for _ in ()).throw(ConnectionError('database is down')))
+    monkeypatch.setattr('app.db.transaction', lambda: (_ for _ in ()).throw(ConnectionError('database is down')))
     lines: list[str] = []
     monkeypatch.setattr(log.console, 'print', lambda value, *args, **kwargs: lines.append(str(value)))
     for _ in range(2):

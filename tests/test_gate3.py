@@ -263,7 +263,7 @@ def test_db_debug_aggregates_and_context_resets(services, monkeypatch):
     from types import SimpleNamespace
     lines = []
     monkeypatch.setattr(log.console, 'print', lambda value: lines.append(str(value)))
-    monkeypatch.setattr('app.ingest.store.collection', lambda name: SimpleNamespace(find_one=lambda query, **kwargs: None))
+    monkeypatch.setattr('app.ingest.store.db.one', lambda name, query, **kwargs: None)
     with log.request('chat') as state:
         Store().one('sessions', {})
         assert state['spans'][0]['area'] == 'DB'

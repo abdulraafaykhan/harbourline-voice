@@ -56,6 +56,7 @@
   "identifier_chars": 128,
   "tab_idle_seconds": 120,
   "poll_ms": 2000,
+    "smoke_wait_seconds": 120,
   "heartbeat_ms": 30000,
   "ui_history_turns": 100,
   "event_chars": 80,

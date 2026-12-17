@@ -280,25 +280,17 @@ class Pipeline:
                         raise QuotaExceeded("Session chunk allowance exhausted")
                 tables_count = 0
                 with log.span("INGEST", "store", type="ingest_stage", stage="store", doc=document["doc_id"]) as stage:
-                    for section in sections:
-                        self.store.put(
-                            "sections", {"section_id": section["section_id"]}, section
-                        )
-                    for chunk in chunks:
-                        self.store.put(
-                            "chunks",
-                            {"chunk_id": chunk["chunk_id"]},
-                            {**chunk, "created_at": utcnow()},
-                        )
+                    # Each kind is written in batches (not one request per row); a chunk also gets its BM25 vector here, its dense one when embedded.
+                    self.store.put_many("sections", "section_id", sections)
+                    self.store.put_many("chunks", "chunk_id", [{**chunk, "created_at": utcnow()} for chunk in chunks])
+                    all_tables, all_rows = [], []
                     for element in resolved:
                         tables, rows = rate_records(element, document)
-                        for name, values, key in (
-                            ("rate_tables", tables, "table_id"),
-                            ("rate_rows", rows, "row_id"),
-                        ):
-                            for value in values:
-                                self.store.put(name, {key: value[key]}, value)
-                        tables_count += len(tables)
+                        all_tables += tables
+                        all_rows += rows
+                    self.store.put_many("rate_tables", "table_id", all_tables)
+                    self.store.put_many("rate_rows", "row_id", all_rows)
+                    tables_count += len(all_tables)
                     # The reasons a file is Partial were only on the document row, which is deleted with the session; keep them on the trace.
                     stage.update(sections=len(sections), chunks=len(chunks), tables=tables_count, partial_reasons=incomplete, unreadable_pages=sorted(unreadable_pages))
                 document["counts"].update(chunks=len(chunks), tables=tables_count)
@@ -355,12 +347,10 @@ class Pipeline:
                 with log.span('EMBED', 'embed chunks', type='ingest_stage', stage='embed', doc=doc_id, count=len(batch)):
                     vectors = self.embeddings.embed(
                         [row["text"] for row in batch], upload=document["namespace"] == "user")
-                for row, vector in zip(batch, vectors, strict=True):
-                    self.store.patch(
-                        "chunks",
-                        {"chunk_id": row["chunk_id"]},
-                        {"$set": {"embedding": vector, 'embedding_dims': len(vector), 'embedding_model': ('fake|' if isinstance(getattr(self.embeddings, 'llm', None), FakeLLM) else '') + get_settings().models.embed}},
-                    )
+                # The whole batch at once: its dense vectors in one request, the shared fields in another.
+                self.store.set_embeddings(
+                    [row["chunk_id"] for row in batch], vectors,
+                    {'embedding_dims': len(vectors[0]), 'embedding_model': ('fake|' if isinstance(getattr(self.embeddings, 'llm', None), FakeLLM) else '') + get_settings().models.embed})
                 if job:
                     job.update(
                         stage="embed",

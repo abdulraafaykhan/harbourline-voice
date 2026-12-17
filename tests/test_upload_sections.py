@@ -38,7 +38,8 @@ def policy_store(scores):
            'namespace': 'user', 'owner_key': OWNER, 'lifecycle': 'active', 'expires_at': utcnow() + timedelta(hours=1)}
     store.put('chunks', {'chunk_id': 'c5'}, row)
     vector, keyword = scores
-    store.aggregate = lambda name, stages: [{**row, 'vector_score': vector}] if '$vectorSearch' in stages[0] else ([{**row, 'keyword_score': keyword}] if keyword else [])
+    store.vector_search = lambda name, vec, filters, limit: [{**row, 'vector_score': vector}]
+    store.keyword_search = lambda name, text, filters, limit: [{**row, 'keyword_score': keyword}] if keyword else []
     return store
 
 
@@ -48,7 +49,7 @@ def ask(store, query):
 
 @pytest.mark.parametrize('query', [QUESTION, 'Right to Privacy'])
 def test_weak_match_falls_back_to_the_best_sections_within_the_token_budget(query):
-    found = ask(policy_store((0.70, 0.0)), query)
+    found = ask(policy_store((0.40, 0.0)), query)
     items = found['data']['items']
     assert items and items[0]['page'] == 5 and items[0]['label'] == 'your file'
     # Never the whole file, and never more than the retrieved-text budget the bank search uses.
@@ -57,7 +58,7 @@ def test_weak_match_falls_back_to_the_best_sections_within_the_token_budget(quer
 
 
 def test_a_question_that_matches_no_section_gets_nothing_not_the_file():
-    found = ask(policy_store((0.70, 0.0)), 'what is the weather in london today')
+    found = ask(policy_store((0.40, 0.0)), 'what is the weather in london today')
     assert found['data']['no_good_match'] and found['data']['items'] == []
 
 

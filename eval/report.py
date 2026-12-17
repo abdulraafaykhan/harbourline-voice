@@ -172,32 +172,31 @@ class Source(Protocol):
     def trace_facts(self, trace_ids: list[str]) -> dict[str, dict]: ...
 
 
-class MongoSource:
-    """Reads eval_runs, eval_case_results and the stored traces of the eval database. Nothing is written."""
+class StoreSource:
+    """Reads eval_runs, eval_case_results and the stored traces of the eval storage. Nothing is written."""
 
-    def __init__(self):
-        from app.db import collection
-        self.collection = collection
+    def __init__(self, store=None):
+        from app.ingest.store import Store
+        self.store = store or Store()
 
     def latest_run_id(self) -> str | None:
-        run = self.collection("eval_runs").find_one({}, {"run_id": 1}, sort=[("started_at", -1)])
+        run = self.store.one("eval_runs", {}, sort=[("started_at", -1)], projection={"run_id": 1})
         return run["run_id"] if run else None
 
     def run(self, run_id: str) -> dict | None:
-        return self.collection("eval_runs").find_one({"run_id": run_id})
+        return self.store.one("eval_runs", {"run_id": run_id})
 
     def results(self, run_id: str) -> list[dict]:
-        return list(self.collection("eval_case_results").find({"run_id": run_id}))
+        return self.store.find("eval_case_results", {"run_id": run_id})
 
     def trace_facts(self, trace_ids: list[str]) -> dict[str, dict]:
         """trace id -> {path, step}: the answering path of the trace and the router step recorded in its "route" event."""
         if not trace_ids:
             return {}
-        facts = {row["trace_id"]: {"path": row.get("path")} for row in self.collection("obs_traces").find({"trace_id": {"$in": trace_ids}}, {"trace_id": 1, "path": 1})}
-        for event in self.collection("obs_events").find({"trace_id": {"$in": trace_ids}, "message": "route"}, {"trace_id": 1, "attrs": 1}):
+        facts = {row["trace_id"]: {"path": row.get("path")} for row in self.store.find("obs_traces", {"trace_id": {"$in": trace_ids}}, projection={"trace_id": 1, "path": 1})}
+        for event in self.store.find("obs_events", {"trace_id": {"$in": trace_ids}, "message": "route"}, projection={"trace_id": 1, "attrs": 1}):
             facts.setdefault(event["trace_id"], {})["step"] = (event.get("attrs") or {}).get("step")
         return facts
-
 
 def contact_words() -> list[str]:
     """The phone number and email of config/contact.yaml: a reply holding either one carries the contact text."""
@@ -214,10 +213,10 @@ def main(argv: list[str] | None = None, source: Source | None = None, out_dir: P
     close = None
     try:
         if source is None:
-            from app.db import close_db
+            from app.ingest.store import close_db
             from eval import live
             live.use_eval_db()
-            source, close = MongoSource(), close_db
+            source, close = StoreSource(), close_db
         run_id = options.run_id or source.latest_run_id()
         run = source.run(run_id) if run_id else None
         if run is None:

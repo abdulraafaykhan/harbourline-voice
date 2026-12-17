@@ -10,9 +10,10 @@ Install uv and Node 20+ (including npm), then run from this folder in PowerShell
 uv venv --python 3.12
 uv pip install --python .venv\Scripts\python.exe -r requirements.txt
 Copy-Item .env.example .env
-# Set the three credentials in .env locally; never paste them into chat or logs.
-.venv\Scripts\python.exe scripts\seed_db.py
+# Set the API keys in .env locally; never paste them into chat or logs.
+docker compose up -d    # Qdrant on http://127.0.0.1:6333 (documents and vectors); records live in SQLite at data/harbourline.db
 .venv\Scripts\python.exe scripts\create_indexes.py
+.venv\Scripts\python.exe scripts\seed_db.py
 .venv\Scripts\python.exe scripts\make_sample_docs.py
 .venv\Scripts\python.exe scripts\ingest_bank_docs.py
 npm --prefix frontend ci
@@ -51,13 +52,16 @@ npm --prefix frontend run build
 Live cases use the configured Groq pacing guard and retain both successes and
 failures in `data/test_cache/`. Existing cached cases are never regenerated.
 Customer actions in the evaluation use isolated synthetic records; bank retrieval
-reads the already-ingested Atlas corpus. `eval/last_report.md` records limitations.
+reads the already-ingested Qdrant corpus. `eval/last_report.md` records limitations.
+An evaluation run (`python -m eval.run`) has its own storage: the SQLite file `data/eval/eval.db` and `eval_*`
+Qdrant collections. It reads the bank's documents from the app's own collections, read only, and never writes the app's data.
 
 Use Python 3.12 from `.venv\Scripts\python.exe` for every command. Install the
 locked dependencies with `uv pip install --python .venv\Scripts\python.exe -r requirements.txt`.
 `pyproject.toml` mirrors `requirements.in`; `requirements.txt` is the lockfile.
 
-Set `GROQ_API_KEY`, `GEMINI_API_KEY`, and `MONGODB_URI` in the local `.env`.
+Set `GROQ_API_KEY` and `GEMINI_API_KEY` in the local `.env`. `QDRANT_URL` (default `http://127.0.0.1:6333`) and
+`SQLITE_PATH` (default `data/harbourline.db`) are optional there.
 Models, free-tier budgets, and all runtime limits are in `config/settings.yaml`;
 confirm provider model availability and budgets in the provider consoles.
 
@@ -68,10 +72,19 @@ confirm provider model availability and budgets in the provider consoles.
 .venv\Scripts\python.exe -m pytest tests/test_money.py tests/test_masking.py tests/test_config.py tests/test_quota.py
 ```
 
-The index script waits for the Atlas vector index to be READY. Keyword retrieval
-uses the normal `chunks_text` MongoDB text index. The API fails startup when
-required indexes are missing. Seeding upserts only the committed fake records;
-it does not clear collections. Seed identities and addresses are demo data only.
+Storage is split in two. SQLite (`app/db.py`, tables in `db.TABLES`) holds the records: customers, sessions, requests,
+quota and the observability data. Qdrant (`app/qdrant_store.py`) holds `documents`, `sections`, `chunks`, `extractions`,
+`rate_tables`, `rate_rows` and the unused `embed_cache`. Everything else reaches them through `app/ingest/store.py`.
+Search is hybrid: each chunk has a dense vector (the embedding, cosine) and a BM25 sparse vector (Qdrant applies the IDF part),
+and the two result lists are merged by reciprocal rank fusion in `app/rag.py`. Vector scores are plain cosine similarity.
+`scripts/create_indexes.py` creates what is missing (SQLite tables, Qdrant collections and payload indexes); the API fails
+startup when something is missing. A `chunks` collection made before BM25 needs `scripts/rebuild_chunks.py` once (stop the app
+first; it reuses the stored embeddings). What MongoDB's TTL indexes used to do is now `Store.expire()`: at startup and every
+minute it deletes expired SQLite rows and Qdrant points. Seeding upserts only the committed fake records;
+it does not clear tables. Seed identities and addresses are demo data only.
+
+`migrate.py` and `to_sqlite.py` were the one-off copies from MongoDB. They refuse to run without `--force`, because running
+them again would overwrite newer data with the old MongoDB copy. They need `pymongo` (in `requirements-dev.txt`).
 
 Logs are masked in the terminal and in rotating JSON files under `data/logs/`.
 The tests use fake credentials and an in-memory quota store, with no provider or

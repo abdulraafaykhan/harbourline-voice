@@ -75,18 +75,18 @@ class JudgmentCache(Protocol):
     def put(self, doc: dict) -> None: ...
 
 
-class MongoJudgments:
-    """eval_judgments in the eval database. Kept across runs: a rerun on unchanged output costs nothing."""
+class StoreJudgments:
+    """eval_judgments in the eval SQLite file. Kept across runs: a rerun on unchanged output costs nothing."""
 
-    def __init__(self):
-        from app.db import collection
-        self.collection = collection("eval_judgments")
+    def __init__(self, store=None):
+        from app.ingest.store import Store
+        self.store = store or Store()
 
     def get(self, key: str) -> dict | None:
-        return self.collection.find_one({"key": key})
+        return self.store.one("eval_judgments", {"key": key})
 
     def put(self, doc: dict) -> None:
-        self.collection.replace_one({"key": doc["key"]}, doc, upsert=True)
+        self.store.put("eval_judgments", {"key": doc["key"]}, doc)
 
 
 def make_client(cfg: JevConfig, api_key: str) -> JevClient:

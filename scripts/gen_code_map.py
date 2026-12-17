@@ -35,8 +35,8 @@ FRONTEND = ROOT / 'frontend/src'
 GENERIC = set('get items keys values append extend format join split rsplit strip lstrip rstrip lower upper replace startswith endswith update pop add copy read write close '
               'count find index sort insert remove clear encode decode setdefault discard union group match search sub findall isoformat strftime total_seconds model_dump '
               'model_validate hexdigest exists mkdir read_text write_text resolve open flush send put run start stop wait set load dump dumps loads cast submit result'.split())
-STORE_READS = {'one', 'find', 'count', 'aggregate', 'find_one', 'count_documents', 'list_indexes'}
-STORE_WRITES = {'put', 'patch', 'delete', 'reserve', 'insert_one', 'insert_many', 'update_one', 'update_many', 'replace_one', 'delete_many', 'delete_one', 'create_index'}
+STORE_READS = {'one', 'find', 'count', 'aggregate', 'find_one', 'count_documents', 'list_indexes', 'vector_search', 'keyword_search', 'reusable_vector'}
+STORE_WRITES = {'put', 'put_many', 'patch', 'delete', 'clear', 'set_embeddings', 'reserve', 'insert_one', 'insert_many', 'update_one', 'update_many', 'replace_one', 'delete_many', 'delete_one', 'create_index'}
 # Attribute and variable names the project uses for one class everywhere (self.chat.sessions is a Sessions): only a hint for the call index.
 CONVENTIONS = {'sessions': 'app/session.py::Sessions', 'uploads': 'app/uploads.py::UploadService', 'store': 'app/ingest/store.py::Store', 'runner': 'app/agent.py::Runner', 'registry': 'app/tools/registry.py::Registry',
                'health': 'app/breaker.py::ModelHealth', 'quota': 'app/llm.py::QuotaGuard', 'embeddings': 'app/ingest/embeddings.py::Embeddings', 'pipeline': 'app/ingest/pipeline.py::Pipeline',
@@ -240,12 +240,12 @@ class PyIndex:
 
     # ---- db.py collections
     def _collect_db_collections(self):
-        tree = self.modules.get('app/db.py', {}).get('tree')
-        for node in ast.walk(tree) if tree else []:
-            if isinstance(node, ast.Return) and isinstance(node.value, ast.Dict):
-                for key in node.value.keys:
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                        self.known_collections.add(key.value)
+        # The SQLite tables (app/db.py TABLES, EVAL_TABLES) and the Qdrant collections (app/qdrant_store.py COLLECTIONS).
+        for file, names in (('app/db.py', {'TABLES', 'EVAL_TABLES'}), ('app/qdrant_store.py', {'COLLECTIONS'})):
+            tree = self.modules.get(file, {}).get('tree')
+            for node in ast.walk(tree) if tree else []:
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
+                    self.known_collections.update(ast.literal_eval(node.value))
 
     # ---- function bodies
     def _walk_functions(self, file: str):
@@ -886,11 +886,13 @@ class CodeMap:
     def _collections(self) -> dict[str, dict]:
         out: dict[str, dict] = {}
         db_lines = {}
+        # A table's "definition" is the line of its name in app/db.py TABLES / EVAL_TABLES.
         text = (ROOT / 'app/db.py').read_text(encoding='utf-8').splitlines()
         for number, line in enumerate(text, 1):
-            match = re.match(r'\s+"(\w+)":\s*\[', line)
-            if match and match.group(1) in self.py.known_collections:
-                db_lines[match.group(1)] = number
+            if re.match(r'\s*(TABLES|EVAL_TABLES|"\w+")', line) or line.startswith('          "'):
+                for name in re.findall(r'"(\w+)"', line):
+                    if name in self.py.known_collections:
+                        db_lines.setdefault(name, number)
         for use in self.py.collection_uses:
             row = out.setdefault(use['collection'], {'name': use['collection'], 'file': 'app/db.py' if use['collection'] in db_lines else use['function'].split('::')[0],
                                                      'line': db_lines.get(use['collection']), 'readers': [], 'writers': [], 'refs': []})
@@ -928,7 +930,7 @@ class CodeMap:
         """{'anchor', 'file', 'line', 'label', 'kind', 'doc', 'value'} for an anchor, or None when it no longer resolves."""
         if anchor.startswith('collection:'):
             row = self.collections.get(anchor.split(':', 1)[1])
-            return row and {'anchor': anchor, 'file': row['file'], 'line': row['line'], 'label': row['name'], 'kind': 'data', 'doc': 'MongoDB collection', 'value': None}
+            return row and {'anchor': anchor, 'file': row['file'], 'line': row['line'], 'label': row['name'], 'kind': 'data', 'doc': 'SQLite table or Qdrant collection', 'value': None}
         if anchor.startswith('route:'):
             method, path = anchor[6:].split(' ', 1)
             row = next((r for r in self.routes if r['method'] == method and r['path'] == path), None)
@@ -1694,8 +1696,8 @@ def d06_knowledge(cm: CodeMap) -> Diagram:
     d.n('search', 'app/rag.py::search_knowledge', 'code', note='Hybrid search with filters.')
     d.n('retry', 'app/rag.py::search_knowledge', 'code', label='filter retry (category filter matched nothing)', note='A wrong product or doc_type guess is dropped and the whole library is searched.')
     d.n('embed', 'app/ingest/embeddings.py::Embeddings.embed', 'model', cfg=['config/settings.yaml::models.embed'], note='Embeds the question.')
-    d.n('vector', 'app/rag.py::search_knowledge', 'data', label='vector search ($vectorSearch)', cfg=['config/settings.yaml::database.vector_index', 'config/knowledge.yaml::retrieval.vector_num_candidates'], note='Atlas vector index on chunks.')
-    d.n('keyword', 'app/rag.py::expand_query', 'code', label='keyword search ($text) with synonyms', cfg=['config/knowledge.yaml::retrieval.query_synonyms'], note='The text index matches words only, so synonym groups are expanded.')
+    d.n('vector', 'app/rag.py::search_knowledge', 'data', label='vector search (Qdrant dense, cosine)', cfg=['config/settings.yaml::retrieval.candidates_each'], note='Qdrant dense vector on chunks; the score is the plain cosine.')
+    d.n('keyword', 'app/rag.py::expand_query', 'code', label='keyword search (BM25 sparse vector) with synonyms', cfg=['config/knowledge.yaml::retrieval.query_synonyms', 'config/knowledge.yaml::retrieval.bm25'], note='BM25 matches words only, so synonym groups are expanded.')
     d.n('rrf', 'app/rag.py::rrf', 'code', cfg=['config/settings.yaml::retrieval.rrf_k'], note='Reciprocal rank fusion of the two candidate lists.')
     d.n('rerank', 'app/rag.py::search_knowledge', 'code', label='optional local rerank', cfg=['config/settings.yaml::features.reranker'], note='Off by default.')
     d.n('parent', 'collection:sections', 'data', label='parent sections', cfg=['config/settings.yaml::retrieval.context_token_budget'], note='A hit expands to its parent section within the context budget.')
@@ -1725,7 +1727,7 @@ def d06_knowledge(cm: CodeMap) -> Diagram:
     d.e('tool', 'search', 'search_knowledge (callback registered in Registry._build)', 'flow')
     d.e('search', 'retry', 'no chunks match the filter', 'flow')
     d.e('search', 'embed', 'embed the question')
-    d.e('search', 'vector', 'aggregate', 'flow')
+    d.e('search', 'vector', 'vector_search', 'flow')
     d.e('search', 'keyword', 'expand_query')
     d.e('search', 'rrf', 'rrf')
     d.e('rrf', 'rerank', 'if enabled', 'flow')
@@ -1828,9 +1830,9 @@ def d11_eval(cm: CodeMap) -> Diagram:
     d.n('runall', 'eval/runner.py::Runner.run', 'code', note='Runs the selected cases (a pool of cfg.concurrency workers) and stops starting new ones at the budget.')
     d.n('runner', 'eval/runner.py::Runner.run_case', 'code', cfg=['config/eval.yaml::repeats', 'config/eval.yaml::critical_field'], note='A critical case runs repeats times; it passes only if every repeat passes.')
     d.group('Collection guards')
-    d.n('guard', 'eval/runner.py::assert_eval_prefix', 'code', note='The collection prefix must be eval_, so a run can never write to the app\'s own collections.')
-    d.n('use', 'eval/live.py::use_eval_db', 'code', note='Points every app collection call of the process at the eval_ collections of the same database.')
-    d.n('noindex', 'eval/knowledge.py::forbid_search_index_changes', 'code', note='Search-index create, update and drop calls are refused in every database.')
+    d.n('guard', 'eval/runner.py::assert_eval_prefix', 'code', note='The collection prefix must be eval_, and the SQLite file must be the eval one (assert_eval_storage), so a run can never write to the app\'s own storage.')
+    d.n('use', 'eval/live.py::use_eval_db', 'code', note='Points every database call of the process at the eval run\'s own SQLite file and eval_ Qdrant collections.')
+    d.n('noindex', 'eval/knowledge.py::KnowledgeStore.put', 'code', note='A write aimed at the bank\'s rows is refused; the knowledge view of the real collections offers only reads.')
     d.n('know', 'eval/knowledge.py::KnowledgeStore', 'code', cfg=['config/eval.yaml::knowledge_collections'], note='The bank documents are read from the app\'s own collections, read-only.')
     d.group('Driving the real pipeline')
     d.n('live', 'eval/live.py::LivePipeline.run_attempt', 'code', cfg=['config/eval.yaml::login_otp', 'config/eval.yaml::upload_wait_seconds'], note='Logs in with the demo OTP, uploads files, waits until Ready, sends each message.')
@@ -1864,7 +1866,7 @@ def d11_eval(cm: CodeMap) -> Diagram:
     d.e('main', 'execute', 'execute')
     d.e('main', 'guard', 'assert_eval_prefix')
     d.e('execute', 'use', 'use_eval_db')
-    d.e('use', 'noindex', 'forbid_search_index_changes')
+    d.e('use', 'noindex', 'refuse bank writes')
     d.e('execute', 'know', 'knowledge_store', 'flow')
     d.e('execute', 'runall', 'Runner.run', 'flow')
     d.e('runall', 'runner', 'run_case for each case')
@@ -2408,7 +2410,7 @@ def index_markdown(cm: CodeMap) -> str:
     out += ['', '## Eval metrics (eval/metrics.py)', '', '| Metric | File:line | Computed in |', '|---|---|---|']
     for m in cm.metrics:
         out.append(f"| `{m['name']}` | `{m['file']}:{m['line']}` | `{m['function'].split('::')[-1]}` |")
-    out += ['', '## Mongo collections', '', '| Collection | File:line | Writers | Readers |', '|---|---|---|---|']
+    out += ['', '## SQLite tables and Qdrant collections', '', '| Collection | File:line | Writers | Readers |', '|---|---|---|---|']
     for r in cm.collections.values():
         w = '<br>'.join(f"`{site(cm, u['function'], u['line'])}`" for u in r['writers'][:3]) + (f" +{len(r['writers']) - 3} more" if len(r['writers']) > 3 else '')
         rd = '<br>'.join(f"`{site(cm, u['function'], u['line'])}`" for u in r['readers'][:3]) + (f" +{len(r['readers']) - 3} more" if len(r['readers']) > 3 else '')

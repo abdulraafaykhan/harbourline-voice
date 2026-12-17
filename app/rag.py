@@ -43,11 +43,11 @@ def envelope(code, data=None, display="", hint=""):
 
 
 def expand_query(query: str) -> str:
-    """The text index matches words only, so a query naming one member of a synonym group also gets the others."""
+    """The keyword search matches words only, so a query naming one member of a synonym group also gets the others."""
     rules = get_settings().knowledge["retrieval"]
     seen = lambda term: re.search(rf"\b{re.escape(term.lower())}\b", query.lower())
     extra = [term for group in rules["query_synonyms"] if any(seen(term) for term in group) for term in group if not seen(term)]
-    # "homeloan" and "home-loan" match no word of the text index: a product named in any spelling also searches for its label.
+    # "homeloan" and "home-loan" match no indexed word: a product named in any spelling also searches for its label.
     labels = [get_settings().products["products"][product]["label"] for product in named_products(query)]
     extra += [label for label in labels if not seen(label)]
     return " ".join([query, *dict.fromkeys(extra)])[: rules["max_query_chars"]]
@@ -137,35 +137,10 @@ def search_knowledge(
         vector = None
         log.step("RAG", "embedding quota exhausted; keyword-only retrieval")
     embed_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
-    vector_filters = {key: value for key, value in filters.items() if key not in {"doc_id", "expires_at"}}
-    vector_rows = store.aggregate(
-        "chunks",
-        [
-            {
-                "$vectorSearch": {
-                    "index": cfg.database.vector_index,
-                    "path": "embedding",
-                    "queryVector": vector,
-                    "numCandidates": rules["vector_num_candidates"],
-                    "limit": cfg.retrieval["candidates_each"],
-                    "filter": vector_filters,
-                }
-            },
-            {"$match": filters},
-            {"$set": {"vector_score": {"$meta": "vectorSearchScore"}}},
-        ],
-    ) if vector is not None else []
+    # vector_score is the plain cosine similarity; keyword_score is BM25. Both legs apply every filter, including the owner's.
+    vector_rows = store.vector_search("chunks", vector, filters, cfg.retrieval["candidates_each"]) if vector is not None else []
     vector_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
-    keyword_rows = store.aggregate(
-        "chunks",
-        [
-            {"$match": {**filters, "$text": {"$search": keyword_query}}},
-            {"$sort": {"score": {"$meta": "textScore"}}},
-            {"$limit": cfg.retrieval["candidates_each"]},
-            # Exposes the text score so traces can show why a keyword hit ranked where it did; results are unchanged.
-            {"$set": {"keyword_score": {"$meta": "textScore"}}},
-        ],
-    )
+    keyword_rows = store.keyword_search("chunks", keyword_query, filters, cfg.retrieval["candidates_each"])
     keyword_ms, mark = (perf_counter() - mark) * 1000, perf_counter()
     merged = rrf(vector_rows, keyword_rows, cfg.retrieval["rrf_k"])
     if cfg.features["reranker"]:
@@ -227,7 +202,7 @@ def search_knowledge(
     min_score, min_keyword = cfg.retrieval[prefix + "min_score"], cfg.retrieval[prefix + "keyword_min_score"]
     low = best < min_score and best_keyword < min_keyword
     if namespace == "user" and low:
-        # Atlas indexes lag right after upload, and a vague question ("what does this say") scores low; the file's own
+        # A vague question ("what does this say") scores low; the file's own
         # best-matching sections still answer it. Its text is session-scoped and still untrusted.
         items = _best_sections(store, filters, keyword_query, min(top_k, cfg.retrieval["parents_to_model"]))
         low = not items
@@ -246,8 +221,7 @@ def search_knowledge(
     log.step(
         "RAG",
         "hybrid search",
-        why='vector and regular text indexes provide complementary candidates; Python RRF merges them',
-        vector_index=cfg.database.vector_index,
+        why='dense and BM25 sparse vectors provide complementary candidates; Python RRF merges them',
         filters=filters,
         vector=len(vector_rows),
         keyword=len(keyword_rows),

@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app import obs
 from app.chat import Chat
-from app.db import close_db, ping
+from app.ingest.store import close_db, ping
 from app.log import log
 from app.usage import shutdown_tokens
 from voice.config import load_voice
@@ -30,6 +30,8 @@ async def lifespan(server):
     logger.add(sys.stderr, level='WARNING')
     await run_in_threadpool(ping)
     server.state.chat = Chat()
+    # Expired rows are normally removed by the web app's worker every minute; this covers a voice server running on its own.
+    await run_in_threadpool(server.state.chat.store.expire)
     log.step('API', 'voice server ready', port=cfg['port'])
     try:
         yield

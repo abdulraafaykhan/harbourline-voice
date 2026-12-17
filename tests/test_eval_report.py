@@ -5,6 +5,7 @@ import pytest
 
 from app.log import mask_text
 from eval import report
+from tests.memory_store import MemoryStore
 
 CONTACT = ["1800-000-0000", "care@harbourline.example"]
 RUN = {"run_id": "run_x", "status": "done", "started_at": datetime(2026, 12, 7, 9, 30, tzinfo=timezone.utc)}
@@ -168,26 +169,22 @@ def test_an_unknown_run_or_an_empty_database_is_an_error_and_writes_nothing(tmp_
     assert "no run" in capsys.readouterr().out and not list(tmp_path.iterdir())
 
 
-def test_the_mongo_source_reads_only_and_finds_the_route_step_of_a_trace():
-    class Collection:
-        def __init__(self, rows, calls, name):
-            self.rows, self.calls, self.name = rows, calls, name
+def test_the_store_source_reads_only_and_finds_the_route_step_of_a_trace():
+    class ReadsOnly(MemoryStore):
+        def __init__(self):
+            super().__init__()
+            self.calls = []
 
-        def find(self, query, projection=None, **kwargs):
-            self.calls.append((self.name, "find"))
-            return iter(self.rows)
-
-        def find_one(self, query, projection=None, **kwargs):
-            self.calls.append((self.name, "find_one", kwargs.get("sort")))
-            return self.rows[0] if self.rows else None
+        def find(self, name, query, **kwargs):
+            self.calls.append((name, "find"))
+            return super().find(name, query, **kwargs)
 
         def __getattr__(self, name):
             raise AssertionError(f"the report must not call {name}")
 
-    calls = []
-    data = {"eval_runs": [{"run_id": "run_x"}], "obs_traces": [{"trace_id": "t1", "path": "llm"}], "obs_events": [{"trace_id": "t1", "attrs": {"step": "knowledge"}}], "eval_case_results": []}
-    source = report.MongoSource.__new__(report.MongoSource)
-    source.collection = lambda name: Collection(data[name], calls, name)
+    store = ReadsOnly()
+    store.data.update({"eval_runs": [{"run_id": "run_x"}], "obs_traces": [{"trace_id": "t1", "path": "llm"}],
+                       "obs_events": [{"trace_id": "t1", "message": "route", "attrs": {"step": "knowledge"}}], "eval_case_results": []})
+    source = report.StoreSource(store)
     assert source.latest_run_id() == "run_x" and source.trace_facts(["t1"]) == {"t1": {"path": "llm", "step": "knowledge"}} and source.trace_facts([]) == {}
-    assert ("eval_runs", "find_one", [("started_at", -1)]) in calls
-    assert {call[1] for call in calls} <= {"find", "find_one"}
+    assert {call[1] for call in store.calls} <= {"find"}

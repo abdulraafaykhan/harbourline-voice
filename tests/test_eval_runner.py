@@ -192,10 +192,9 @@ def test_only_the_eval_prefix_is_allowed(prefix, allowed):
             runner.assert_eval_prefix(prefix)
 
 
-def test_the_default_config_has_no_separate_eval_database():
+def test_the_default_config_has_its_own_storage_not_a_separate_database_name():
     cfg = load_eval_config()
     assert not hasattr(cfg, "db_name") and not hasattr(cfg, "knowledge_db")
-    assert runner.app_db_name() == "harbourline_voice"
     assert (cfg.repeats, cfg.budget_usd) == (3, 0.5)
 
 
@@ -225,7 +224,7 @@ def test_dry_run_calls_nothing_and_prints_the_estimate(monkeypatch, capsys):
     def forbidden(*args, **kwargs):
         raise AssertionError("a dry run must not execute anything")
     monkeypatch.setattr(eval_run, "execute", forbidden)
-    monkeypatch.setattr(runner, "MongoResults", forbidden)
+    monkeypatch.setattr(runner, "StoreResults", forbidden)
     assert eval_run.main(["--smoke", "--dry-run", "--limit", "3"]) == 0
     out = capsys.readouterr().out
     assert "Estimated provider calls" in out and "Dry run: KB-01" in out
@@ -238,13 +237,13 @@ def test_main_refuses_a_prefix_that_is_not_the_eval_one(monkeypatch, capsys):
     assert "must be 'eval_'" in capsys.readouterr().out
 
 
-def test_collection_names_get_the_prefix_only_in_an_eval_process(monkeypatch):
+def test_qdrant_collection_names_get_the_prefix_only_in_an_eval_process(monkeypatch):
     from app.config import get_settings
-    from app.db import physical_name
-    assert physical_name("users") == "users"
+    from app.qdrant_store import physical
+    assert physical("chunks") == "chunks"
     monkeypatch.setattr(get_settings().database, "collection_prefix", "eval_")
-    assert physical_name("users") == "eval_users" and physical_name("eval_runs") == "eval_runs"
-    assert physical_name("obs_traces", "eval_") == "eval_obs_traces"
+    assert physical("chunks") == "eval_chunks" and physical("eval_chunks") == "eval_chunks"
+    assert physical("documents", "eval_") == "eval_documents"
 
 
 # ---------------------------------------------------------------- the live pipeline on an in-memory store

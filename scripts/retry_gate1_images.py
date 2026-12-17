@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PIL import Image
 from app.config import ROOT, get_settings
-from app.db import close_db
+from app.ingest.store import close_db
 from app.ingest.images import ImageCascade
 from app.ingest.models import Element, digest, utcnow
 from app.ingest.chunking import rate_records

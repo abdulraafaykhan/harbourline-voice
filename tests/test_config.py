@@ -42,7 +42,7 @@ def test_missing_secret(config_root, monkeypatch):
 def test_empty_secret(config_root):
     with pytest.raises(ValidationError):
         Secrets(
-            groq_api_key="", gemini_api_key="test", mongodb_uri="test", _env_file=None
+            groq_api_key="", gemini_api_key="test", _env_file=None
         )
 
 

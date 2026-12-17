@@ -1,34 +1,15 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from threading import Lock
 
 import pytest
 
 from app.config import get_settings
 from app.llm import QuotaExceeded, QuotaGuard, pacific_day
+from tests.memory_store import MemoryStore
 
 
-class MemoryQuotaCollection:
-    def __init__(self):
-        self.days = {}
-        self.lock = Lock()
-
-    def update_one(self, query, update, upsert=False):
-        with self.lock:
-            self.days.setdefault(query["day"], dict(update["$setOnInsert"]))
-
-    def find_one_and_update(self, query, update, **kwargs):
-        with self.lock:
-            row = self.days[query["day"]]
-            field = next(iter(update["$inc"]))
-            if row[field] >= query[field]["$lt"]:
-                return None
-            row[field] += update["$inc"][field]
-            row.update(update["$set"])
-            return dict(row)
-
-    def find_one(self, query):
-        return self.days.get(query["day"])
+# The guard works through the same store interface as the app; the in-memory store keeps each check-and-add inside one lock.
+MemoryQuotaCollection = MemoryStore
 
 
 def test_concurrent_daily_limit():

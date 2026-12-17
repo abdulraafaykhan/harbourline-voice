@@ -90,15 +90,18 @@ class UploadService:
             "counts": {},
             "review_flags": [],
         }
+        # The document row is in Qdrant, the session and the dashboard row in SQLite: the first cannot join a transaction, so it is
+        # written first (a leftover row expires with its upload) and the two SQLite changes are saved together.
         self.store.put("documents", {"doc_id": doc["doc_id"]}, doc)
         # A copy for dashboard previews, kept apart from the session files deleted at idle timeout.
         previews.keep_original(doc["doc_id"], path, ext)
-        previews.record_document(self.store, doc)
-        self.store.patch(
-            "sessions",
-            {"session_id": owner_key},
-            {"$addToSet": {"attachments": attachment, 'uploads': doc['doc_id']}},
-        )
+        with self.store.transaction():
+            previews.record_document(self.store, doc)
+            self.store.patch(
+                "sessions",
+                {"session_id": owner_key},
+                {"$addToSet": {"attachments": attachment, 'uploads': doc['doc_id']}},
+            )
         log.trace(files_uploaded=1, docs=[doc["doc_id"]], filenames=[safe_name])
         log.step("UPLOAD", "accepted", attachment=attachment["id"], size=len(content))
         return attachment
@@ -245,6 +248,7 @@ class UploadService:
             counts[name] = counts.get(name, 0) + self.store.delete(name, query)
         for cached in (ROOT / "data/test_cache").glob(f"vision_{digest(owner)}_*.json"):
             cached.unlink(missing_ok=True)
+        # One update, so the list and the counters can never disagree.
         self.store.patch(
             "sessions",
             {"session_id": owner},
@@ -252,19 +256,13 @@ class UploadService:
                 "$pull": {
                     "attachments": {"id": document.get("attachment", {}).get("id")},
                     'uploads': doc_id,
-                }
-            },
-        )
-        self.store.patch(
-            "sessions",
-            {"session_id": owner},
-            {
+                },
                 "$inc": {
                     "counters.uploads_count": -1,
                     "counters.embed_chunks_used": -document.get("counts", {}).get(
                         "chunks", 0
                     ),
-                }
+                },
             },
         )
         return True
@@ -282,9 +280,9 @@ class UploadService:
         )
         for document in expired:
             self._delete_document(document, counts)
-        # TTL may delete document records first; dependent collections expire independently.
-        for name in ('chunks', 'sections', 'rate_rows', 'rate_tables', 'extractions'):
-            counts[name] = counts.get(name, 0) + self.store.delete(name, {'expires_at': {'$lte': now}})
+        # Everything whose own expiry has passed (SQLite rows and Qdrant points), whether or not its document row is still there.
+        for name, removed in self.store.expire(now).items():
+            counts[name] = counts.get(name, 0) + removed
         from datetime import timedelta
 
         cutoff = (
@@ -300,7 +298,7 @@ class UploadService:
                 ):
                     path.unlink()
                     counts['upload_files'] = counts.get('upload_files', 0) + 1
-        # Checkpoints contain raw uploads too, including when MongoDB TTL ran first.
+        # Checkpoints contain raw uploads too, including when the expiry above removed the rows first.
         for checkpoint in (ROOT / "data/ingest").glob("*.json"):
             saved = json.loads(checkpoint.read_text(encoding="utf-8"))
             if (
@@ -336,10 +334,12 @@ class UploadService:
         documents = self.store.find('documents', {'owner_key': owner})
         for document in documents:
             (ROOT / 'data/ingest' / f"{document['doc_id']}.json").unlink(missing_ok=True)
+        # Qdrant first: if it fails, the session row survives and the next cleanup retries; then the session's SQLite rows go together.
         for name in ('documents', 'sections', 'chunks', 'rate_tables', 'rate_rows', 'extractions'):
             counts[name] = self.store.delete(name, {'owner_key': owner})
-        for name in ('pending_actions', 'sessions'):
-            counts[name] = self.store.delete(name, {'session_id': owner})
+        with self.store.transaction():
+            for name in ('pending_actions', 'sessions'):
+                counts[name] = self.store.delete(name, {'session_id': owner})
         for directory in ('uploads', 'crops'):
             root = (ROOT / 'data' / directory).resolve()
             folder = (root / digest(owner)).resolve()

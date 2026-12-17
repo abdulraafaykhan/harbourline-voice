@@ -24,7 +24,7 @@ def main():
         card = uploaded.json()
         duplicate = client.post('/api/upload', data=data, files={'file': ('smoke-note.txt', content, 'text/plain')})
         assert duplicate.json()['id'] == card['id']
-        deadline = monotonic() + get_settings().database.index_wait_seconds
+        deadline = monotonic() + cfg['smoke_wait_seconds']
         while monotonic() < deadline:
             current = client.get('/api/upload/' + card['id'])
             current.raise_for_status()

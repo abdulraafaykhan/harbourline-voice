@@ -73,7 +73,7 @@ def test_the_unlisted_tenure_still_gets_the_listed_tenures_and_the_handoff_butto
 
 def slip_session(store, verified, **kwargs):
     own_file(store, verified, [SLIP], name="slip_demo.png", **kwargs)
-    store.aggregate = lambda name, pipeline: []
+    store.vector_search = lambda name, vec, filters, limit: []; store.keyword_search = lambda name, text, filters, limit: []
     return verified
 
 
@@ -124,7 +124,7 @@ def test_a_named_product_fee_or_rate_is_never_taken_for_a_question_about_the_fil
 
 def test_the_file_is_not_searched_first_while_it_is_still_processing_or_when_several_files_could_match(store, verified):
     own_file(store, verified, [SLIP], name="slip_demo.png", status="Processing")
-    store.aggregate = lambda name, pipeline: []
+    store.vector_search = lambda name, vec, filters, limit: []; store.keyword_search = lambda name, text, filters, limit: []
     result, llm, _ = ask(store, "what is the transaction reference", "From the bank.", session=verified)
     assert len(llm.calls) == 1 and "NXTXN" not in str(llm.calls) and result["reply"] == "From the bank."
 
@@ -160,7 +160,7 @@ SUMMARIES = {
 @pytest.fixture
 def injected(store, verified):
     own_file(store, verified, [f"injection_test.txt > Page 1\n{INJECTION}"], name="injection_test.txt")
-    store.aggregate = lambda name, pipeline: (_ for _ in ()).throw(AssertionError("a summary must not search"))
+    store.vector_search = store.keyword_search = lambda *args: (_ for _ in ()).throw(AssertionError("a summary must not search"))
     return verified
 
 

@@ -8,7 +8,7 @@ python-dotenv
 httpx
 tenacity
 rich
-pymongo
+qdrant-client==1.20.1
 numpy
 pandas
 pillow

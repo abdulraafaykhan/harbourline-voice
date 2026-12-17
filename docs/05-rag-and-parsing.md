@@ -49,10 +49,10 @@ Customer screenshots: state what was read inside the answer ("Based on the ₹12
 
 ## Retrieval (hybrid)
 1. Filters set by code: namespace/owner_key, lifecycle=active, optional doc_type/product.
-2. Vector search (`$vectorSearch`) and keyword search (`{"$text": {"$search": query}, <same filters>}` on the regular `chunks_text` index) run separately; sort keyword results by `{"$meta": "textScore"}` and limit each search to `retrieval.candidates_each`.
+2. Dense search (Qdrant `query_points(using="dense")`, score = plain cosine) and keyword search (BM25 over the `sparse` vector, Qdrant's IDF modifier; score = BM25) run separately with the same filters, each limited to `retrieval.candidates_each`. Every search must name namespace, owner_key and lifecycle, so one customer's upload is never returned to another.
 3. Merge with reciprocal rank fusion (k=60) in Python.
 4. Optional rerank 20 -> 6 with a local cross-encoder (`features.reranker`, default off).
-5. Pass 4-6 parent sections (about 4,000 tokens total) to the model. If the best score is below `retrieval.min_score`, return `no_good_match` and let the agent say it does not know.
+5. Pass 4-6 parent sections (about 4,000 tokens total) to the model. If the best vector score is below `retrieval.min_score` (cosine) and the best BM25 score below `retrieval.keyword_min_score`, return `no_good_match` and let the agent say it does not know.
 6. Bank questions search the bank namespace; "my document" questions search only the session's uploads; ambiguous questions search both and label sources.
 
 ## Upload and ingestion limits (config/settings.yaml has the numbers)

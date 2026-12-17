@@ -1,7 +1,7 @@
-"""The real pipeline: the app's own HTTP routes (session, upload, chat) called in-process on the eval_ collections.
+"""The real pipeline: the app's own HTTP routes (session, upload, chat) called in-process on the eval run's own storage.
 
 Same code path as the browser: cookies, tab ownership, login by mobile + account + OTP, upload processing, request logging.
-Only the collection names differ (eval_ prefix). Imports of the app are lazy because they load the model libraries.
+Only the storage differs (an eval SQLite file and eval_ Qdrant collections). Imports of the app are lazy because they load the model libraries.
 """
 import json
 import mimetypes
@@ -13,8 +13,8 @@ import yaml
 
 from eval import evidence
 from eval.checks import Observed, Person, TurnRecord
-from eval.config import EVAL_PREFIX, ROOT, EvalConfig
-from eval.runner import EvalError, assert_eval_prefix
+from eval.config import EVAL_DB, EVAL_PREFIX, ROOT, EvalConfig
+from eval.runner import EvalError, assert_eval_prefix, assert_eval_storage
 
 FILES = ROOT / "eval/files"
 # Collections whose rows belong to a chat, wiped at the start of a run. Bank documents live in the same collections and are kept.
@@ -25,44 +25,33 @@ TRACE_KEYS = ["trace_id", "outcome", "intent", "route", "reason_codes", "models_
 
 
 def use_eval_db() -> None:
-    """Point every app collection call of this process at the eval_ collections of the app's database. Done before anything else touches it."""
-    from app.config import get_settings
-    from app.db import collection
-    from eval.knowledge import forbid_search_index_changes
+    """Point every database call of this process at the eval run's own storage: its SQLite file and the eval_ Qdrant collections.
+    Done before anything else touches the database."""
+    from app.ingest.store import storage_names, use_eval_storage
     assert_eval_prefix(EVAL_PREFIX)
-    # Atlas M0 has almost no search-index room: the run must never touch one, in any collection.
-    forbid_search_index_changes()
-    get_settings().database.collection_prefix = EVAL_PREFIX
-    # Checked again after the switch: a plain collection name here would mean the guard above was bypassed.
-    if not collection("users").name.startswith(EVAL_PREFIX):
-        raise EvalError("refusing to run: the app's collections are not redirected to the eval_ collections")
+    use_eval_storage(EVAL_DB, EVAL_PREFIX)
+    # Checked again after the switch: if this fails the app's own storage would have been wiped by the reset below.
+    assert_eval_storage(storage_names())
 
 
 def reset_eval_db() -> None:
-    """Clear chat state, reseed the customers from seed/*.json and make sure the ordinary indexes exist (never a search index)."""
-    from app.db import collection, normal_indexes, obs_indexes
+    """Clear chat state and reseed the customers from seed/*.json. The tables and collections already exist (use_eval_db)."""
+    from app.ingest.store import Store, storage_names
     from scripts.seed_db import seed
-    # The deletes below must only ever reach eval_ collections of the shared database.
-    if not all(collection(name).name.startswith(EVAL_PREFIX) for name in RESET_ALL + RESET_USER_CONTENT):
-        raise EvalError("refusing to reset: use_eval_db() has not redirected the collections")
+    # The deletes below must only ever reach the eval storage.
+    assert_eval_storage(storage_names())
+    store = Store()
     for name in RESET_ALL:
-        collection(name).delete_many({})
+        store.clear(name)
     for name in RESET_USER_CONTENT:
-        collection(name).delete_many(USER_ROWS)
-    for name, definitions in {**normal_indexes(), **obs_indexes()}.items():
-        for keys, options in definitions:
-            collection(name).create_index(keys, **options)
-    collection("eval_runs").create_index("run_id", unique=True)
-    collection("eval_case_results").create_index([("run_id", 1), ("case_id", 1)])
-    collection("eval_judgments").create_index("key", unique=True)
+        store.delete(name, USER_ROWS)
     seed()
 
 
 def knowledge_store(cfg: EvalConfig):
-    """The chat's store: bank documents read-only from the app's own collections, everything else in the eval_ collections (eval/knowledge.py)."""
-    from app.db import get_db
-    from eval.knowledge import KnowledgeStore
-    return KnowledgeStore(get_db(), cfg.knowledge_collections)
+    """The chat's store: bank documents read-only from the app's own collections, everything else in the eval storage (eval/knowledge.py)."""
+    from eval.knowledge import make_knowledge_store
+    return make_knowledge_store(cfg)
 
 
 def load_people() -> list[Person]:
@@ -190,11 +179,10 @@ class LivePipeline:
 
     def _trace(self, sid: str, nth: int) -> dict:
         from app import obs
-        from app.db import collection
         deadline = monotonic() + self.cfg.trace_wait_seconds
         while True:
             obs.writer.flush(1.0)
-            rows = list(collection("obs_traces").find({"session_id": sid, "kind": "turn"}).sort("started_at", 1))
+            rows = self.store.find("obs_traces", {"session_id": sid, "kind": "turn"}, sort=[("started_at", 1)])
             if len(rows) >= nth or monotonic() > deadline:
                 return rows[nth - 1] if len(rows) >= nth else {}
             sleep(0.1)
@@ -208,7 +196,6 @@ class LivePipeline:
         return list(unique.values())
 
     def _send(self, client, sid: str, client_id: str, message: str, nth: int, expect: dict, attachments=()) -> TurnRecord:
-        from app.db import collection
         body = {"session_id": sid, "client_id": client_id, "message": message, **({"attachment_ids": list(attachments)} if attachments else {})}
         started = perf_counter()
         response = client.post("/api/chat", json=body)
@@ -223,12 +210,12 @@ class LivePipeline:
             return turn
         trace = self._trace(sid, nth)
         turn.trace = {key: trace.get(key) for key in TRACE_KEYS}
-        spans = list(collection("obs_spans").find({"trace_id": trace.get("trace_id")}).sort("started_at", 1)) if trace else []
+        spans = self.store.find("obs_spans", {"trace_id": trace.get("trace_id")}, sort=[("started_at", 1)]) if trace else []
         turn.sources = self._sources(trace, spans)
         turn.passages, turn.retrieved, turn.llm_calls = evidence.passages(spans), evidence.retrieved_hits(spans), evidence.llm_calls(spans)
         wanted = expect.get("check") or {}
         if "trace_excludes" in wanted and trace:
-            events = list(collection("obs_events").find({"trace_id": trace["trace_id"]}))
+            events = self.store.find("obs_events", {"trace_id": trace["trace_id"]})
             turn.trace_text = json.dumps([trace, spans, events], default=str, ensure_ascii=False)
         if "model_prompt_excludes" in wanted:
             turn.model_prompts = [json.dumps(span.get("input"), default=str, ensure_ascii=False) for span in spans if span.get("type") == "llm"]

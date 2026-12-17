@@ -184,7 +184,7 @@ def knowledge(store):
     for row in rows:
         store.put('chunks', {'chunk_id': row['chunk_id']}, row)
     store.rows = rows
-    store.aggregate = lambda name, stages: [{**row, 'vector_score': 0.9} for row in rows] if '$vectorSearch' in stages[0] else [{**row, 'keyword_score': 3.0} for row in rows]
+    store.vector_search = lambda name, vec, filters, limit: [{**row, 'vector_score': 0.9} for row in rows]; store.keyword_search = lambda name, text, filters, limit: [{**row, 'keyword_score': 3.0} for row in rows]
     return store
 
 
@@ -205,7 +205,7 @@ def test_knowledge_path_is_one_model_call_with_the_passages_and_no_tools(knowled
 
 
 def test_no_relevant_passage_declines_without_a_model_call_and_offers_a_person(knowledge):
-    knowledge.aggregate = lambda name, stages: [{**row, 'vector_score': 0.1} for row in knowledge.rows] if '$vectorSearch' in stages[0] else []
+    knowledge.vector_search = lambda name, vec, filters, limit: [{**row, 'vector_score': 0.1} for row in knowledge.rows]; knowledge.keyword_search = lambda name, text, filters, limit: []
     llm, result = ask(knowledge, ['never'])
     assert result['reply'] == MESSAGES['answers']['not_found'] and result['actions'] and not llm.calls
 

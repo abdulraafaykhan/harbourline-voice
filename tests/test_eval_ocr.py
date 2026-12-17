@@ -321,7 +321,9 @@ def test_dry_run_estimates_the_vision_calls_and_reads_nothing(monkeypatch, capsy
 def test_the_runner_refuses_a_database_that_is_not_an_eval_one_and_a_missing_gold_set(monkeypatch, capsys):
     monkeypatch.setattr(ocr_run, "execute", lambda *args: pytest.fail("must not start"))
     cfg = load_eval_config()
-    assert ocr_run.main(["--ocr-only"], cfg=cfg.model_copy(update={"db_name": "harbourline"})) == 2 and "must end with _eval" in capsys.readouterr().out
+    monkeypatch.setattr(ocr_run, "EVAL_PREFIX", "")
+    assert ocr_run.main(["--ocr-only"], cfg=cfg) == 2 and "must be 'eval_'" in capsys.readouterr().out
+    monkeypatch.setattr(ocr_run, "EVAL_PREFIX", "eval_")
     missing = cfg.model_copy(update={"ocr": cfg.ocr.model_copy(update={"truth_file": "eval/ocr/nope.json"})})
     assert ocr_run.main(["--ocr-only"], cfg=missing) == 2 and "run scripts/eval_make_slips.py first" in capsys.readouterr().out
     with pytest.raises(SystemExit):

@@ -1,4 +1,4 @@
-"""Read-only database views; deletion requires the explicit drop-unknown --yes command."""
+"""Read-only views of the SQLite tables and Qdrant collections."""
 import argparse
 import json
 import sys
@@ -7,8 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rich.console import Console
 from rich.table import Table
-from app.db import get_db, close_db
-from app.ingest.store import Store
+from app.ingest.store import Store, close_db, db_tables, qdrant_collections
 
 OBS_PURPOSES = {
     'obs_traces': 'Observability: one per turn, ingestion job or script run', 'obs_spans': 'Observability: timed steps of each trace',
@@ -40,25 +39,16 @@ def matching_docs(store, value):
     return [row for row in store.find('documents', {}) if value.casefold() in {str(row.get(key, '')).casefold() for key in ('doc_id', 'filename', 'title')}]
 
 
-def run(argv=None, *, store=None, console=None, database=None):
+def run(argv=None, *, store=None, console=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['summary', 'session', 'docs', 'chunks', 'extraction', 'drop-unknown'])
+    parser.add_argument('command', choices=['summary', 'session', 'docs', 'chunks', 'extraction'])
     parser.add_argument('value', nargs='?')
-    parser.add_argument('--yes', action='store_true')
     args = parser.parse_args(argv)
     store, console = store or Store(), console or Console(highlight=False)
-    if args.command in {'summary', 'drop-unknown'}:
-        database = database if database is not None else get_db()
-        names = database.list_collection_names()
-        if args.command == 'summary':
-            table(console, 'Collections', ['Collection', 'Rows', 'Purpose'], [(name, store.count(name, {}), PURPOSES.get(name) or OBS_PURPOSES.get(name, 'UNKNOWN')) for name in sorted(set(names) | set(PURPOSES))])
-        else:
-            # obs_* data has its own retention and is never an "unknown" collection (CLAUDE.md rule 12).
-            unknown = sorted(set(names) - set(PURPOSES) - set(OBS_PURPOSES))
-            table(console, 'Unknown collections', ['Collection', 'Rows', 'Action'], [(name, store.count(name, {}), 'delete' if args.yes else 'keep (use --yes to delete)') for name in unknown])
-            if args.yes:
-                for name in unknown:
-                    database[name].drop()
+    if args.command == 'summary':
+        # SQLite tables and Qdrant collections side by side; the app has no other.
+        where = {**{name: 'SQLite' for name in db_tables()}, **{name: 'Qdrant' for name in qdrant_collections()}}
+        table(console, 'Tables and collections', ['Name', 'Held in', 'Rows', 'Purpose'], [(name, where[name], store.count(name, {}), PURPOSES.get(name) or OBS_PURPOSES.get(name, 'Not used by the app (embed_cache, kept from the MongoDB copy)')) for name in sorted(where)])
         return
     if args.command == 'session':
         rows = store.find('sessions', {'session_id': args.value} if args.value else {})
@@ -74,7 +64,8 @@ def run(argv=None, *, store=None, console=None, database=None):
     for document in documents:
         query = {'doc_id': document['doc_id']}
         if args.command == 'chunks':
-            table(console, document.get('filename', document['doc_id']), ['Page', 'Kind', 'Source', 'Text (200 chars)', 'Review', 'Embedding', 'Dims'], [(row.get('page'), row.get('kind'), row.get('source_method'), row.get('text', '')[:200], row.get('needs_review'), bool(row.get('embedding')), row.get('embedding_dims', len(row.get('embedding') or []))) for row in store.find('chunks', query)])
+            embedded = {row['chunk_id'] for row in store.find('chunks', {**query, 'embedding': {'$exists': True}}, projection={'chunk_id': 1})}
+            table(console, document.get('filename', document['doc_id']), ['Page', 'Kind', 'Source', 'Text (200 chars)', 'Review', 'Embedding', 'Dims'], [(row.get('page'), row.get('kind'), row.get('source_method'), row.get('text', '')[:200], row.get('needs_review'), row['chunk_id'] in embedded, row.get('embedding_dims')) for row in store.find('chunks', query)])
         else:
             for row in store.find('extractions', query):
                 console.print(f"{document.get('filename', document['doc_id'])} | page={row.get('page')} | {row.get('extraction_id')}", markup=False)

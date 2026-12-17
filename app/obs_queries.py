@@ -689,7 +689,8 @@ def rag(store, f: Filters) -> dict:
     for r in searches:
         best = attrs(r).get('best_score')
         if best is not None:
-            bins[min(9, int(best * 10))] += 1
+            # Scores are plain cosine now and can dip below 0; older traces hold the previous (1+cos)/2 scale.
+            bins[max(0, min(9, int(best * 10)))] += 1
     cited = q.traces(kind='turn', projection={'_id': 0, 'trace_id': 1, 'citations': 1})
     cites = [row['citations'] for row in cited if row.get('citations')]
     outcomes = [attrs(r).get('outcome') for r in lookups]

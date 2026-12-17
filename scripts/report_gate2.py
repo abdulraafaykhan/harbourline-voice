@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import ROOT, get_settings
-from app.db import close_db
+from app.ingest.store import close_db
 from app.ingest.store import Store
 from app.llm import pacific_day
 

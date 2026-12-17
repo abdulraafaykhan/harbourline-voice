@@ -11,12 +11,10 @@ import groq
 import httpx
 from google import genai
 from google.genai import errors, types
-from pymongo import ReturnDocument
-from pymongo.errors import DuplicateKeyError
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_fixed
 
 from app.config import get_settings
-from app.db import collection
+from app.ingest.store import Store
 from app.log import log, mask_text, mask_payload
 from app.obs import estimate_tokens
 from app.vision import parse_vision_json, postprocess_vision
@@ -61,7 +59,7 @@ def pacific_day(now: datetime | None = None) -> str:
 class QuotaGuard:
     def __init__(self, store=None, settings=None) -> None:
         self.settings = settings or get_settings()
-        self.store = store if store is not None else collection("quota_usage")
+        self.store = store if store is not None else Store()
 
     def reserve(
         self,
@@ -85,29 +83,22 @@ class QuotaGuard:
             )
         day = pacific_day(now)
         stamp = now or datetime.now(timezone.utc)
-        # The unique day index plus conditional increment prevents overspending across workers.
-        with log.span("DB", "initialize quota", day=day):
-            try:
-                self.store.update_one(
+        # Checking the count and adding to it happen in one transaction, so concurrent callers cannot overspend the day's budget.
+        with log.span("DB", "reserve quota", kind=kind, day=day), self.store.transaction():
+            used = (self.store.one("quota_usage", {"day": day}) or {}).get(field, 0)
+            result = None
+            if used <= limit - count:
+                self.store.patch(
+                    "quota_usage",
                     {"day": day},
                     {
-                        "$setOnInsert": {
-                            "day": day,
-                            "embed_requests": 0,
-                            "vlm_requests": 0,
-                            "llm_requests": 0,
-                        }
+                        "$setOnInsert": {"embed_requests": 0, "vlm_requests": 0, "llm_requests": 0},
+                        "$inc": {field: count},
+                        "$set": {"updated_at": stamp},
                     },
                     upsert=True,
                 )
-            except DuplicateKeyError:
-                pass
-        with log.span("DB", "reserve quota", kind=kind):
-            result = self.store.find_one_and_update(
-                {"day": day, field: {"$lt": limit - count + 1}},
-                {"$inc": {field: count}, "$set": {"updated_at": stamp}},
-                return_document=ReturnDocument.AFTER,
-            )
+                result = {field: used + count}
         if result is None:
             log.trace(limits_hit=[f"quotas.{kind}_requests_per_day"])
             log.step(
@@ -125,7 +116,7 @@ class QuotaGuard:
 
     def remaining(self) -> dict[str, int]:
         with log.span("DB", "quota remaining"):
-            usage = self.store.find_one({"day": pacific_day()}) or {}
+            usage = self.store.one("quota_usage", {"day": pacific_day()}) or {}
         return {
             kind: max(
                 0,

@@ -24,7 +24,8 @@ def store():
     rows = [chunk(1, 'Cheque books are available with 20, 40 or 60 leaves.'), chunk(2, 'Delivery of a normal cheque book takes 30 working days.')]
     for row in rows:
         result.put('chunks', {'chunk_id': row['chunk_id']}, row)
-    result.aggregate = lambda name, stages: [{**row, 'vector_score': 0.9} for row in rows] if '$vectorSearch' in stages[0] else [{**row, 'keyword_score': 3.0} for row in rows]
+    result.vector_search = lambda name, vec, filters, limit: [{**row, 'vector_score': 0.9} for row in rows]
+    result.keyword_search = lambda name, text, filters, limit: [{**row, 'keyword_score': 3.0} for row in rows]
     return result
 
 

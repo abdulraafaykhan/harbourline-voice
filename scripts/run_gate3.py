@@ -1,4 +1,4 @@
-"""Input-hashed, paced HTTP-to-CrewAI evaluation against the existing Atlas corpus."""
+"""Input-hashed, paced HTTP-to-CrewAI evaluation against the existing Qdrant corpus."""
 
 import argparse
 import json
@@ -22,7 +22,7 @@ from tests.memory_store import MemoryStore
 
 
 class EvaluationStore(MemoryStore):
-    """Isolate demo customer actions while retaining real Atlas hybrid retrieval."""
+    """Isolate demo customer actions while retaining real Qdrant hybrid retrieval."""
     knowledge = {'chunks', 'sections', 'documents', 'rate_rows', 'rate_tables', 'extractions'}
 
     def __init__(self):
@@ -40,8 +40,10 @@ class EvaluationStore(MemoryStore):
     def count(self, name, query):
         return self.atlas.count(name, query) if name in self.knowledge else super().count(name, query)
 
-    def aggregate(self, name, pipeline):
-        return self.atlas.aggregate(name, pipeline) if name in self.knowledge else super().aggregate(name, pipeline)
+    def vector_search(self, name, vector, filters, limit):
+        return self.atlas.vector_search(name, vector, filters, limit) if name in self.knowledge else super().vector_search(name, vector, filters, limit)
+    def keyword_search(self, name, text, filters, limit):
+        return self.atlas.keyword_search(name, text, filters, limit) if name in self.knowledge else super().keyword_search(name, text, filters, limit)
 
 
 def cases():

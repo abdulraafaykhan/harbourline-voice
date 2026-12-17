@@ -11,7 +11,7 @@ from rich.progress import track
 
 from app import obs, previews
 from app.config import ROOT
-from app.db import close_db
+from app.ingest.store import close_db
 from app.ingest.chunking import chunk_elements
 from app.ingest.facts import ingest_facts
 from app.ingest.models import DocumentMeta, digest
