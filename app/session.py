@@ -119,6 +119,9 @@ class Sessions:
         account = self.store.one('accounts', {'account_number': candidates['account']})
         user = self.store.one('users', {'mobile': candidates['mobile']})
         if not user or not account or user['user_id'] != account['user_id'] or user.get('status') != 'active':
+            # Forget the pair that failed. Kept, it would be checked again by every later message (even "I want a cheque book") and answered
+            # with the old failure, and a corrected number would be paired with the wrong one still stored. The caller gives both again.
+            auth['candidates'] = {}
             return self.fail(session) or envelope('NOT_VERIFIED', display=cfg.messages['auth']['generic_fail'])
         auth.update(state='AWAITING_OTP', candidate_user_id=user['user_id'], candidate_account_id=account['account_id'], otp_hash=hashlib.sha256(str(secrets.randbelow(10 ** cfg.auth['otp_length'])).zfill(cfg.auth['otp_length']).encode()).hexdigest(), otp_expires_at=utcnow() + timedelta(minutes=cfg.auth['otp_expiry_minutes']))
         self.audit(session, 'otp_sent')
